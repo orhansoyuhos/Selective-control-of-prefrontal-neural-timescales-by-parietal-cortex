@@ -1,5 +1,9 @@
 # Selective control of prefrontal neural timescales by parietal cortex
 
+<p align="center">
+  <img src="required_packages.PNG" width="600"/>
+</p>
+
 This repository contains the R code used to perform all statistical analyses and generate all figures for the manuscript listed below. An executable version of this code with all data is also available on Code Ocean.
 
 ## Citation
