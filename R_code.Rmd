@@ -1,0 +1,2925 @@
+---
+title: "R code for manuscript titled 'Selective control of prefrontal neural timescales by parietal cortex'"
+author: "Orhan Soyuhos"
+date: "2025-12-27"
+---
+
+```{r Date and time}
+# Get the current date and time
+now <- Sys.time()
+
+# Format the date and time as a string
+current_time <- format(now, "%Y-%m-%d %H:%M:%S")
+
+# Print the current date and time
+cat("Current date and time:", current_time, "\n")
+
+# R version
+print(R.version.string)
+
+```
+
+# Import libraries
+
+```{r Libraries, warning=FALSE, message=FALSE, include=FALSE}
+
+knitr::opts_chunk$set(warning = FALSE, message = FALSE)
+
+if (Sys.info()["sysname"] == "Windows") {
+  windowsFonts(Arial = windowsFont("Arial"))
+}
+
+# List of required libraries
+required_libraries <- c(
+  "boot",         # For boot(), boot.ci()
+  "broom",        # For tidy()
+  "car",          # For car::avPlots(), vif()
+  "cowplot",      # For ggdraw(), draw_plot(), plot_spacer()
+  "cramer",       # For cramer.test()
+  "dplyr",        # Extensive data manipulation
+  "e1071",        # For svm()
+  "ggplot2",      # Extensive plotting
+  "ggbeeswarm",   # For geom_quasirandom()
+  "ggnewscale",   # For new_scale_color()
+  "ggsignif",     # For geom_signif()
+  "grid",         # For rasterGrob(), ggplotGrob() (often via ggplot2)
+  "gt",           # For gt() tables and gtsave()
+  "jsonlite",     # For fromJSON()
+  "knitr",        # For knitr::opts_chunk$set()
+  "MASS",         # For rlm(), lda()
+  "minpack.lm",   # For nlsLM()
+  "multimode",    # For modetest()
+  "parallel",     # For detectCores()
+  "patchwork",    # For combining plots
+  "pbapply",      # For pblapply()
+  "png",          # For readPNG()
+  "rstudioapi",   # For getSourceEditorContext()
+  "readr",        # For read_csv()
+  "stats",        # Explicitly listed, many base stats functions used
+  "stringr",      # For str_sub()
+  "svglite",      # Implicitly by ggsave() for SVG output
+  "tibble",       # For tibble()
+  "webshot2",     # Implicitly by gt::gtsave() for PNG output
+  "tidyr"         # For pivot_longer()
+)
+
+# Function to check if a package is installed and install if not
+check_and_install <- function(package) {
+  if (!require(package, character.only = TRUE)) {
+    # install.packages(package, dependencies = TRUE)
+    library(package, character.only = TRUE)
+  }
+}
+
+# Apply the function to each required library
+sapply(required_libraries, check_and_install)
+
+```
+
+# Helper functions
+
+```{r Helper functions, warning=FALSE, message=FALSE, include=FALSE}
+
+# This vector holds the paths to all your function files
+function_files <- list.files(path = "helper_fun",
+                             pattern = "\\.R$",
+                             recursive = TRUE,
+                             full.names = TRUE)
+
+# Count how many files were found
+num_loaded <- length(function_files)
+
+# Source them
+if (num_loaded > 0) {
+  sapply(function_files, source)
+}
+
+```
+
+# Directories 
+
+```{r Setup}
+dpi_value <- 600
+seed_n <- 12345
+set.seed(seed_n)
+bin_size <- 10
+maxTimeLag <- 30
+conversion_factor <- 1000 / bin_size
+
+# The capsule path 
+# capsule_path <- "~/capsule"
+
+# capsule_path <- "C:/Users/Orhan/Box/Macbook_backup/Xiaomo_lab/Projects/FEF_timescales/journal_submission/Nature Communications/2nd_revision/capsule"
+
+# capsule_path <- "C:/Users/osoyuhos/Box Sync/Macbook_backup/Xiaomo_lab/Projects/FEF_timescales/journal_submission/Nature Communications/2nd_revision/capsule"
+
+capsule_path <- '/Users/osoyuhos/Library/CloudStorage/Box-Box/Macbook_backup/Xiaomo_lab/Projects/FEF_timescales/journal_submission/Nature Communications/2nd_revision/capsule'
+
+# If the script path is NULL, print a message
+if (is.null(capsule_path)) {
+  message("Cannot determine the capsule path.")
+} else {
+  # Extract the base directory path
+  base_dir <- capsule_path
+  
+  # Define your directories using the base dir path
+  R_figures <- file.path(base_dir, "figures")
+  R_data <- file.path(base_dir, "data")
+  R_data_img <- file.path(base_dir, "data", "img")
+
+  decodingResults <- file.path(base_dir, "data", "decodingResults")
+
+  # Ensure paths end with '/'
+  R_figures <- paste0(R_figures, "/")
+  R_data <- paste0(R_data, "/")
+  R_data_img <- paste0(R_data_img, "/")
+  decodingResults <- paste0(decodingResults, "/")
+
+  # Create the directory if it does not exist
+  if (!dir.exists(R_figures)) {
+    dir.create(R_figures, recursive = TRUE)
+  }
+  
+  # Print the directories
+  cat("R_figures path: ", R_figures, "\n")
+  cat("R_data path: ", R_data, "\n")
+  cat("R_data_img path: ", R_data_img, "\n")
+  cat("decodingResults path: ", decodingResults, "\n")
+}
+
+
+```
+
+# Import Data
+
+```{r Import Data, warning=FALSE, message=FALSE, include=FALSE}
+
+# Spike Data - In vs Out
+file_spikeData_InOut <- paste0(R_data, "spikeData_InOut", ".json")
+spike_data_InOut <- fromJSON(file_spikeData_InOut, flatten = TRUE)
+
+# Spike Data - Locations
+file_spikeData_loc <- paste0(R_data, "spikeData_loc", ".json")
+spike_data_loc <- fromJSON(file_spikeData_loc, flatten = TRUE)
+
+# Autocorrelation Data 
+file_control_ac <- paste0(R_data, "ac_control", ".csv")
+file_inact_ac <- paste0(R_data, "ac_inact", ".csv")
+ac_control <- read_csv(file_control_ac)
+ac_inact <- read_csv(file_inact_ac)
+
+# Data frame per neuron
+file_df_neurons <- paste0(R_data, "df_neurons", ".csv")
+df_neurons <- read_csv(file_df_neurons)
+
+
+```
+
+# Time Periods
+
+```{r Info}
+time_points <- seq(-300, 1000-bin_size, by=bin_size)
+baseline_time_points <- seq(-300, -bin_size, by=bin_size)
+
+# Define the time periods and their respective colors
+time_periods <- data.frame(
+  start = c(-300, 50, 200, 600),
+  end = c(0, 200, 500, 1000),
+  fill = c("#F0F0F0", "#F0F0F0", "#F0F0F0", "#F0F0F0") 
+)
+
+# Define the annotations and their positions
+annotations <- data.frame(
+  x = c(-150, 275, 800),
+  y = c(100, 100, 100),  
+  label = c("Baseline", "Stimulus Period", "Reward Period")
+)
+
+
+```
+
+
+# Results
+
+## Figure 1
+
+### Figure 1C
+
+```{r Figure 1C, fig.show='hide'}
+
+neuron_id <- 342 
+figure_1C <- plot_aggregated_spike_bar(neuron_id, prefix = "SSC", condi = "c", bin_width = bin_size,
+                                       spike_data_InOut, time_points[1:81], conversion_factor,
+                                       R_data_img, time_periods, annotations) 
+# Save figure
+save_plots(figure_1C, "figure_1C", dir_path = R_figures, dpi = dpi_value, width = 8, height = 6)
+
+# save_plots(figure_1C, "figure_1C", 
+#            dir_path = R_figures, dpi = dpi_value,
+#             width = 8, height = 6, type = ".svg")
+
+
+```
+
+### Figure 1D
+
+```{r Figure 1D, fig.show='hide'}
+
+neuron_id <- 60
+figure_1D <- plot_neuron_ac(ac_control, neuron_id, maxTimeLag, bin_size)
+
+# Save figure
+save_plots(figure_1D, "figure_1D", dir_path = R_figures, dpi = dpi_value, width = 8, height = 6)
+
+# save_plots(figure_1D, "figure_1D", 
+#            dir_path = R_figures, dpi = dpi_value,
+#             width = 8, height = 6, type = ".svg")
+
+```
+
+## Figure 2
+
+### Figure 2AB
+
+```{r Figure 2AB,  fig.show='hide'}
+
+df_neurons_c <- df_neurons[df_neurons$selected_c, ]
+
+tau_control <- df_neurons_c$tau_control
+which_monkey_c <- df_neurons_c$monkey
+which_group_c <- df_neurons_c$tau_group
+
+# Control data
+tau_control_data <- list(
+  BothMonkeys = tau_control,
+  Short_tau = tau_control[which_group_c == "short-t"],
+  Short_idx = which_group_c == "short-t",
+  Long_tau = tau_control[which_group_c == "long-t"],
+  Long_idx = which_group_c == "long-t",
+  Monkey_Q = tau_control[which_monkey_c == "Q"],
+  Monkey_J = tau_control[which_monkey_c == "J"],
+  Monkey_Q_short = tau_control[which_group_c == "short-t" & which_monkey_c == "Q"],
+  Monkey_Q_long = tau_control[which_group_c == "long-t" & which_monkey_c == "Q"],
+  Monkey_J_short = tau_control[which_group_c == "short-t" & which_monkey_c == "J"],
+  Monkey_J_long = tau_control[which_group_c == "long-t" & which_monkey_c == "J"]
+)
+
+monkey_JQ_hist <- tau_density_hist(tau_control_data$BothMonkeys, 
+                                   "Both Monkeys",
+                                   y_max = 0.011,
+                                   show_medians = TRUE, 
+                                   show_dip = FALSE,
+                                   show_group = TRUE)
+threshold_value <- monkey_JQ_hist$threshold
+
+monkey_Q_hist <- tau_density_hist(tau_control_data$Monkey_Q, 
+                                  "Monkey Q",
+                                  "#fd79a8",
+                                  y_max = 0.013,
+                                  show_medians = FALSE, 
+                                  show_dip = TRUE,
+                                  show_group = FALSE)
+monkey_J_hist <- tau_density_hist(tau_control_data$Monkey_J, 
+                                  "Monkey J",
+                                  "#112A46",
+                                  y_max = 0.01,
+                                  show_medians = FALSE, 
+                                  show_dip = TRUE,
+                                  show_group = FALSE)
+# Thresholds
+cat("Global min for both J & Q:", round(monkey_JQ_hist$threshold, 2), "\n")
+cat("Global min for Monkey J:", round(monkey_J_hist$threshold, 2), "\n")
+cat("Global min for Monkey Q:", round(monkey_Q_hist$threshold, 2), "\n")
+# Stats for each group
+print_stats(tau_control_data$Short_tau, "Short")
+print_stats(tau_control_data$Long_tau, "Long")
+# Short and long for Monkey Q
+print_stats(tau_control_data$Monkey_Q_short, "Short - Monkey Q")
+print_stats(tau_control_data$Monkey_Q_long, "Long - Monkey Q")
+# Short and long for Monkey J
+print_stats(tau_control_data$Monkey_J_short, "Short - Monkey J")
+print_stats(tau_control_data$Monkey_J_long, "Long - Monkey J")
+
+
+
+# Calculate the overall median CV for all neurons
+df_cv_control <- df_neurons_c
+overall_median_cv <- median(df_cv_control$cv_control, na.rm = TRUE)
+cat(sprintf("Overall Median CV across all neurons: %.3f\n", overall_median_cv))
+# Compare short- and long-tau neurons
+df_cv_control$tau_group <- factor(df_cv_control$tau_group, levels = c("short-t", "long-t"))
+# Separate the CV values for each group
+group_short <- df_cv_control[df_cv_control$tau_group == "short-t", ]$cv_control
+group_long  <- df_cv_control[df_cv_control$tau_group == "long-t", ]$cv_control
+# Perform the unpaired Wilcoxon rank-sum test
+result_unpaired <- wilcox.test(group_short, group_long, paired = FALSE)
+# Calculate the median for each group 
+median_short <- median(group_short, na.rm = TRUE)
+median_long  <- median(group_long, na.rm = TRUE)
+cat("--- Summary Statistics for Manuscript ---\n")
+cat(sprintf("Median CV for Short-τ group: %.3f\n", median_short))
+cat(sprintf("Median CV for Long-τ group: %.3f\n", median_long))
+cat(sprintf("Wilcoxon test p-value: %.4f\n", result_unpaired$p.value))
+
+
+# Check low au at short time lags
+df_au_fit <- df_neurons_c
+df_au_fit$ac_mag_peak <- df_au_fit$ac_mag_peak
+df_au_fit$ac_mag_lag1 <- df_au_fit$ac_mag_lag1
+# Subset the data for the 'short-t' group
+df_short_au_fit <- df_au_fit[df_au_fit$tau_group == "short-t", ]
+# Subset the data for the 'long-t' group
+df_long_au_fit  <- df_au_fit[df_au_fit$tau_group == "long-t", ]
+cat("\n--- Analysis for: ac_mag_peak ---\n")
+calculate_wilcoxon_effectSize_twoSample(
+  group1 = df_short_au_fit$ac_mag_peak, 
+  group2 = df_long_au_fit$ac_mag_peak, 
+  paired = FALSE
+)
+cat("\n--- Analysis for: ac_mag_lag1 ---\n")
+calculate_wilcoxon_effectSize_twoSample(
+  group1 = df_short_au_fit$ac_mag_lag1, 
+  group2 = df_long_au_fit$ac_mag_lag1, 
+  paired = FALSE
+)
+
+
+```
+
+### Figure 2C
+
+```{r Figure 2C,  fig.show='hide'}
+
+short_group_c <- df_neurons$tau_group == "short-t" & df_neurons$selected_c
+short_group_c_idx <- df_neurons[short_group_c, ]$neuron_id
+
+long_group_c <- df_neurons$tau_group == "long-t" & df_neurons$selected_c
+long_group_c_idx <- df_neurons[long_group_c, ]$neuron_id
+
+
+# Split the autocorrelation data based on tau groups
+ac_tau_short <- ac_control[short_group_c, ]
+ac_tau_long <- ac_control[long_group_c, ]
+
+ac_profiles <- plot_autocorrelation(ac_tau_short, ac_tau_long, baseline_time_points)
+
+```
+
+### Figure 2D
+
+```{r Figure 2D,  fig.show='hide'}
+
+# Combine the individual plot parameters into vectors
+neuron_ids_vec <- c(142, 104)
+neuron_names_vec <- c("Short*'-'*tau", "Long*'-'*tau")
+colors_vec <- c("#3500FF", "#00CAFF")
+
+# Generate the faceted plot
+example_neurons <- plot_multi_neuron_ac_fit(
+  neuron_ids = neuron_ids_vec,
+  neuron_names = neuron_names_vec,
+  ac_data = ac_control,
+  colors = colors_vec,
+  y_break = c(0, 0.1, 0.2),
+  maxTimeLag = maxTimeLag,
+  bin_size = bin_size
+)
+
+# Display the plot
+print(example_neurons)
+
+```
+
+
+
+### Figure 2E
+
+```{r Figure 2E, fig.show='hide'}
+
+df_neurons_depth <- df_neurons_c %>%
+  filter(ch_id %in% 1:16) %>%
+  mutate(depth_um = ((ch_id - 1) * 150) + 1)
+
+tau_depth <- plot_comparison_by_tau_group(df_neurons_depth,
+                                          y_var="depth_um",
+                                          y_label = "Recording depth (µm)",
+                                          show_jitter = TRUE,
+                                          y_limits = c(0, 2400),
+                                          signif_positions = c(0.92, 0.92)
+)
+
+depth_stats <- df_neurons_depth %>%
+  group_by(tau_group) %>%
+  summarise(
+    mean_depth = mean(depth_um, na.rm = TRUE),
+    median_depth = median(depth_um, na.rm = TRUE),
+    sample_size = n()
+  ) 
+
+print(depth_stats)
+
+```
+
+
+### Save Figure 2
+
+```{r Save Figure 2,  fig.show='hide'}
+
+# Wrapping individual plot sections
+figure_2A <- wrap_elements(monkey_Q_hist$plot | (monkey_J_hist$plot + theme(axis.title.y = element_blank())))
+figure_2B <- wrap_elements(monkey_JQ_hist$plot)
+figure_2C <- wrap_elements(example_neurons)
+figure_2D <- wrap_elements(ac_profiles)
+figure_2E <- wrap_elements(tau_depth)
+
+# Combine the wrapped elements using patchwork
+figure_2AB <- (figure_2A | figure_2B) + plot_layout(widths = c(2, 1))
+figure_2CD <- (figure_2C | figure_2D | figure_2E) + plot_layout(widths = c(1.8, 0.9, 1))
+
+# Combining wrapped elements 
+figure_2 <- (figure_2AB / figure_2CD) + 
+  plot_layout(heights = c(2, 1.8)) +
+  plot_annotation(tag_levels = 'a') &
+  theme(plot.tag = element_text(size = 32, face = "bold"))
+
+save_plots(figure_2, "figure_2", 
+           dir_path = R_figures, dpi = dpi_value, 
+           width = 24, height = 13.3)
+
+
+```
+
+## Figure 3
+
+### Figure 3A
+
+```{r Figure 3A,  fig.show='hide'}
+
+df_neurons_c <- df_neurons[df_neurons$selected_c, ]
+
+# Creating the regression model
+df_regression_model_1 <- data.frame(
+  timescales = df_neurons_c$tau_control,
+  single_transient = df_neurons_c$SSC_t_control,
+  popout_transient = df_neurons_c$PSC_t_control,
+  single_sustained = df_neurons_c$SSC_s_control,
+  popout_sustained = df_neurons_c$PSC_s_control,
+  uFiring = df_neurons_c$uFiring_control
+)
+
+# Robust regression
+robust_regression_model_1 <- rlm(timescales ~ 
+                                   single_transient + single_sustained +
+                                   popout_transient + popout_sustained + 
+                                   uFiring, 
+                                 data = df_regression_model_1)
+summary(robust_regression_model_1)
+
+
+# Use ggAVPLOTS to create ggplot2 plots
+bin_width_value <- 0.1
+plots_list_c <- ggAVPLOTS(robust_regression_model_1, bin_width = bin_width_value)
+
+# Permutation test
+plots_list_perm_c <- rlm_permutation_test_coeffs(df_regression_model_1, timescales ~ 
+                                                   single_transient + single_sustained +
+                                                   popout_transient + popout_sustained +
+                                                   uFiring, dependent_var = "timescales", 
+                                                 seed_n)
+
+# Embed the inset plot into the main plot
+for (i in 1:4) {
+  plots_list_c[[i]] <- plots_list_c[[i]] +
+    annotation_custom(grob = ggplotGrob(plots_list_perm_c$GGPLOTS[[i]]), 
+                      xmin = -Inf, xmax = -0, ymin = 80, ymax = Inf)
+}
+plots_list_st_c <- plots_list_c[[1]]
+plots_list_ss_c <- plots_list_c[[2]]
+plots_list_pt_c <- plots_list_c[[3]]
+plots_list_ps_c <- plots_list_c[[4]]
+
+
+# Remove y-axis labels from specific plots
+plots_list_ss_c <- plots_list_ss_c + theme(axis.title.y = element_blank())
+plots_list_ps_c <- plots_list_ps_c + theme(axis.title.y = element_blank())
+
+
+```
+
+### Figure 3B
+
+```{r Figure 3B,  fig.show='hide'}
+
+annotations$y = c(7.8, 7.8, 7.8)
+
+# For SSC
+f_psth_SSC_c <- plot_aggregated_spike_diff(short_group_c_idx, long_group_c_idx, "SSC", "c",
+                                           spike_data_InOut, time_points, conversion_factor, 
+                                           R_data_img, time_periods, annotations)
+# For PSC
+f_psth_PSC_c <- plot_aggregated_spike_diff(short_group_c_idx, long_group_c_idx, "PSC", "c",
+                                           spike_data_InOut, time_points, conversion_factor, 
+                                           R_data_img, time_periods, annotations)
+
+
+```
+
+### Figure 3C 
+
+```{r Figure 3C,  fig.show='hide', warning=FALSE}
+
+# Apply stats to select the significant ones
+threshold <- 0.05
+df_neurons_c <- df_neurons_c %>%
+  mutate(
+    stat_SSC_t = (SSC_t_stat_c < threshold),
+    stat_SSC_s = (SSC_s_stat_c < threshold),
+    stat_PSC_t = (PSC_t_stat_c < threshold),
+    stat_PSC_s = (PSC_s_stat_c < threshold)
+  )
+
+median_annotation_pos <- list(
+  short = list(
+    x = c(Inf, Inf, Inf, Inf),
+    y = c(-Inf, -Inf, -Inf, -Inf),
+    hjust = c(1.02, 1.02, 1.02, 1.02),
+    vjust = c(-1, -1, -1, -1.2)
+  ),
+  long = list(
+    x = c(Inf, Inf, Inf, Inf),
+    y = c(-Inf, -Inf, -Inf, -Inf),
+    hjust = c(1.02, 1.02, 1.02, 1.02),
+    vjust = c(-0, -0, -0, -0.2)
+  )
+)
+
+# compare indices
+f_indices_c <- compare_visual_indices(
+  df_neurons_c, 
+  grouping_var = "tau_group", 
+  required_vars = c("SSC_t_control", "SSC_s_control",
+                    "PSC_t_control", "PSC_s_control"),
+  recode_map = list(
+    SSC_t_control = "Single transient",
+    SSC_s_control = "Single sustained",
+    PSC_t_control = "Popout transient",
+    PSC_s_control = "Popout sustained"
+  ),
+  legend_position = c(0, 0.9665),  
+  legend_justification = c(0, 0), 
+  median_annotation_positions = median_annotation_pos, 
+  y_axis_ticks = c(-10, 0, 10),
+  seed_n = seed_n
+)
+
+print(f_indices_c)
+
+```
+
+### Figure 3DE 
+
+```{r Figure 3DE,  fig.show='hide', warning=FALSE}
+
+# =========================================================================
+# DISCRIMINABILITY ANALYSIS - CONTROL DATA
+# =========================================================================
+
+min_trials_per_loc <- 20 # Set a minimum trial count for each location
+run_analysis <- F       # Set to TRUE to re-run the decoding
+run_ci <- F # Set to TRUE to re-run the CI simulation
+
+# Stimulus conditions remain the same
+stimulus_conditions <- list(
+  ssc = list(stim = "SSC", type = "Single"),
+  psc = list(stim = "PSC", type = "Popout")
+)
+
+# Load trial data for the CONTROL discriminability task from spike_data_loc
+discriminability_trial_data_c <- list(
+  ssc_counts = spike_data_loc[["control"]][["SSC"]][["spike_counts"]],
+  ssc_locations = spike_data_loc[["control"]][["SSC"]][["trial_locations"]],
+  psc_counts = spike_data_loc[["control"]][["PSC"]][["spike_counts"]],
+  psc_locations = spike_data_loc[["control"]][["PSC"]][["trial_locations"]]
+)
+
+# Find neurons to exclude if any location has too few trials
+get_low_trial_indices <- function(locations_list, threshold) {
+  which(sapply(locations_list, function(locs) {
+    any(table(locs) < threshold)
+  }))
+}
+
+indices_to_exclude_ssc <- get_low_trial_indices(discriminability_trial_data_c$ssc_locations, min_trials_per_loc)
+indices_to_exclude_psc <- get_low_trial_indices(discriminability_trial_data_c$psc_locations, min_trials_per_loc)
+indices_to_exclude_c <- union(indices_to_exclude_ssc, indices_to_exclude_psc)
+
+
+# Filter the master lists of neuron indices for the CONTROL condition
+short_tau_indices_discrim_c <- short_group_c_idx[!short_group_c_idx %in% indices_to_exclude_c]
+long_tau_indices_discrim_c  <- long_group_c_idx[!long_group_c_idx %in% indices_to_exclude_c]
+
+cat("Filtered CONTROL Discriminability neuron counts:\n")
+cat("Short-tau neurons:", length(short_tau_indices_discrim_c), "\n")
+cat("Long-tau neurons:", length(long_tau_indices_discrim_c), "\n")
+
+
+# Load or Run Neuron-Dropping Analysis for CONTROL data
+discriminability_results_c <- lapply(stimulus_conditions, function(cond) {
+  
+  stim_prefix <- tolower(cond$stim)
+  
+  # Define file paths for CONTROL discriminability results
+  files <- list(
+    short = paste0(decodingResults, "control_", "discriminability_", cond$stim, "_short.dat"),
+    long  = paste0(decodingResults, "control_", "discriminability_", cond$stim, "_long.dat")
+  )
+  
+  if (run_analysis) {
+    cat("Running CONTROL Discriminability decoding for", cond$stim, "...\n")
+    
+    params <- list(k_fold = 3, resampling_k = 500, 
+                   perform_pca = TRUE, 
+                   num_components = 3, 
+                   time_periods = "Transient = [35:50] | Sustained = [50:80]", 
+                   step_size = 2,
+                   seed_n = seed_n) 
+    
+    # Run for short-tau group
+    results_short <- do.call(perform_multiclass_neuron_dropping, c(list(
+      spike_counts_list = discriminability_trial_data_c[[paste0(stim_prefix, "_counts")]],
+      locations_list = discriminability_trial_data_c[[paste0(stim_prefix, "_locations")]],
+      group_indices = short_tau_indices_discrim_c), params))
+    saveRDS(results_short, file = files$short)
+    
+    # Run for long-tau group
+    results_long <- do.call(perform_multiclass_neuron_dropping, c(list(
+      spike_counts_list = discriminability_trial_data_c[[paste0(stim_prefix, "_counts")]],
+      locations_list = discriminability_trial_data_c[[paste0(stim_prefix, "_locations")]],
+      group_indices = long_tau_indices_discrim_c), params))
+    saveRDS(results_long, file = files$long)
+    
+    return(list(short = results_short, long = results_long))
+    
+  } else {
+    cat("Loading pre-computed CONTROL Discriminability results for", cond$stim, "...\n")
+    
+    return(list(
+      short = readRDS(files$short),
+      long  = readRDS(files$long)
+    ))
+  }
+})
+
+# Generate or load the chance-level CIs for the Discriminability task
+discriminability_CI_c <- lapply(stimulus_conditions, function(cond) {
+  
+  stim_prefix <- tolower(cond$stim)
+  
+  # Define file paths for the CI results
+  files <- list(
+    short = paste0(decodingResults, "control_", "discriminability_CI_", cond$stim, "_short.dat"),
+    long  = paste0(decodingResults, "control_", "discriminability_CI_", cond$stim, "_long.dat")
+  )
+  
+  if (run_ci) {
+    cat("Running CONTROL chance-level CI simulation for", cond$stim, "...\n")
+    
+    # Determine the number of locations from the data
+    num_locs <- length(unique(discriminability_trial_data_c[[paste0(stim_prefix, "_locations")]][[1]]))
+    
+    params <- list(
+      k_fold = 3, 
+      min_neurons = 3,
+      max_neurons = 120,
+      n_simulations = 1000, 
+      seed_n = seed_n
+    )
+    
+    # Generate CI curve for the short-tau group
+    ci_short <- generate_multiclass_chance_ci(
+      locations_list = discriminability_trial_data_c[[paste0(stim_prefix, "_locations")]],
+      group_indices = short_tau_indices_discrim_c,
+      num_locations = num_locs,
+      k_fold = params$k_fold,
+      min_neurons = params$min_neurons,
+      max_neurons = params$max_neurons,
+      n_simulations = params$n_simulations,
+      seed_n = params$seed_n
+    )
+    saveRDS(ci_short, file = files$short)
+    
+    # Generate CI curve for the long-tau group
+    ci_long <- generate_multiclass_chance_ci(
+      locations_list = discriminability_trial_data_c[[paste0(stim_prefix, "_locations")]],
+      group_indices = long_tau_indices_discrim_c,
+      num_locations = num_locs,
+      k_fold = params$k_fold,
+      min_neurons = params$min_neurons,
+      max_neurons = params$max_neurons,
+      n_simulations = params$n_simulations,
+      seed_n = params$seed_n
+    )
+    saveRDS(ci_long, file = files$long)
+    
+    return(list(short = ci_short, long = ci_long))
+    
+  } else {
+    cat("Loading pre-computed CONTROL chance-level CI for", cond$stim, "...\n")
+    
+    return(list(
+      short = readRDS(files$short),
+      long  = readRDS(files$long)
+    ))
+  }
+})
+
+
+# Define plot-specific parameters for DISCRIMINABILITY
+plot_params_discrim_c <- list(
+  ssc_transient = list(period = "transient", stim_type = "Single",
+                       y_br = c(0, 10, 20, 30, 40, 50), y_lim = c(0, 56)),
+  
+  ssc_sustained = list(period = "sustained", stim_type = "Single",
+                       y_br = c(0, 10, 20, 30, 40, 50), y_lim = c(0, 56)),
+  
+  psc_transient = list(period = "transient", stim_type = "Popout",
+                       y_br = c(0, 10, 20, 30, 40, 50), y_lim = c(0, 56)),
+  
+  psc_sustained = list(period = "sustained", stim_type = "Popout",
+                       y_br = c(0, 10, 20, 30, 40, 50), y_lim = c(0, 56))
+)
+
+
+discriminability_plots_c <- list()
+discriminability_control <- list()
+
+for (stim_name in names(stimulus_conditions)) {
+
+  stim_results <- discriminability_results_c[[stim_name]]
+  ci_results   <- discriminability_CI_c[[stim_name]]
+
+  # Process raw decoding accuracies
+  discriminability_short_c <- process_multiclass_decoding_results(stim_results$short$accuracies)
+  discriminability_long_c  <- process_multiclass_decoding_results(stim_results$long$accuracies)
+
+  # Build the final data structure
+  discriminability_control[[stim_name]] <- list(
+    short = list(
+      processed = discriminability_short_c,
+      ci = ci_results$short
+    ),
+    long = list(
+      processed = discriminability_long_c,
+      ci = ci_results$long
+    )
+  )
+
+  # Create plots for transient and sustained periods
+  for (period_name in c("transient", "sustained")) {
+    plot_key <- paste(stim_name, period_name, sep = "_")
+    params <- plot_params_discrim_c[[plot_key]]
+
+    plot_title_text <- paste(params$stim_type, params$period)
+
+    # Calculate the theoretical chance level to draw as a dashed line
+    num_locs <- length(unique(discriminability_trial_data_c[[paste0(stim_name, "_locations")]][[1]]))
+    chance_level_percent <- 100 / num_locs
+
+    # Call the updated plotting function
+    discriminability_plots_c[[plot_key]] <- plot_discriminability_curves(
+      data = discriminability_control[[stim_name]],
+      chance_ci_data = ci_results$short,  
+      chance_level = chance_level_percent, 
+      stimuli_type = params$stim_type,
+      period = period_name,
+      plot_title = plot_title_text,
+      y_label = "Decoding accuracy (%)",
+      y_breaks = params$y_br,
+      y_limits = params$y_lim
+    )
+  }
+}
+
+# Define a reusable theme for the LEFT plots (transient)
+theme_left_panel <- theme(
+  legend.position = "none",
+  axis.title.x = element_blank()
+)
+
+# Define a reusable theme for the RIGHT plots (sustained)
+theme_right_panel <- theme(
+  axis.title.y = element_blank(),
+  axis.text.y = element_blank(),
+  axis.ticks.y = element_blank(),
+  axis.title.x = element_blank()
+)
+
+# Apply themes to the CONTROL discriminability plots
+discriminability_plot_SSC_t_c <- discriminability_plots_c$ssc_transient + theme_left_panel
+discriminability_plot_PSC_t_c <- discriminability_plots_c$psc_transient + theme_left_panel
+
+discriminability_plot_SSC_s_c <- discriminability_plots_c$ssc_sustained + theme_right_panel
+discriminability_plot_PSC_s_c <- discriminability_plots_c$psc_sustained + theme_right_panel
+
+
+```
+
+### Figure 3FG 
+
+```{r Figure 3FG,  fig.show='hide', warning=FALSE}
+
+# Differences between two groups
+compare_group_disc_c <- plot_decoding_group_differences(
+  control_data = discriminability_control,
+  trial_type_info = stimulus_conditions,
+  y_label = "Difference (%)",
+  y_breaks = seq(-5, 5, by = 5),
+  y_limits = c(-6, 6)
+)
+
+# Analyze the AUC for the CONTROL condition
+discriminability_auc_results_c <- analyze_auc(
+  SSC_data_c = discriminability_control$ssc,
+  PSC_data_c = discriminability_control$psc,
+  y_limits = c(0, 0.39),
+  y_ticks = seq(0, 0.3, by = 0.1),
+  y_position_significance = list(
+    c(0.345, 0.345, 0.38),
+    c(0.345, 0.345, 0.38),
+    c(0.345, 0.345, 0.38),
+    c(0.345, 0.345, 0.38)
+  ),
+  offset = 0.7,
+  seed_n = seed_n
+)
+
+
+# Display the plot and statistics 
+print(discriminability_auc_results_c$plot_auc)
+print(discriminability_auc_results_c$stats_short_vs_long)
+print(discriminability_auc_results_c$stats_vs_zero)
+
+
+```
+
+
+### Save Figure 3
+
+```{r Save Figure 3,  fig.show='hide', warning=FALSE}
+
+# Wrapping individual plot sections
+wrapped_plots_list_c <- wrap_elements((plots_list_st_c / plots_list_pt_c) | (plots_list_ss_c / plots_list_ps_c))
+wrapped_f_psth_c <- wrap_elements(f_psth_SSC_c / f_psth_PSC_c)
+wrapped_f_indices_c <- wrap_elements(f_indices_c$plot)
+
+wrapped_discriminability_SSC_c <- wrap_elements((discriminability_plot_SSC_t_c | discriminability_plot_SSC_s_c) +
+                                                  plot_annotation(
+                                                    caption = 'Number of neurons',
+                                                    theme = theme_custom()))
+wrapped_discriminability_PSC_c <- wrap_elements((discriminability_plot_PSC_t_c | discriminability_plot_PSC_s_c) +
+                                                  plot_annotation(
+                                                    caption = 'Number of neurons',
+                                                    theme = theme_custom()))
+
+wrapped_control_diff <- wrap_elements(compare_group_disc_c)
+wrapped_control_auc <- wrap_elements(discriminability_auc_results_c$plot_auc)
+
+
+# Design 
+design <- "
+  AAAAAAAAAAAAAAAAAAAAAAAABBBBBBBBBBBBBBBBCCCCCCCCCCCC
+  AAAAAAAAAAAAAAAAAAAAAAAABBBBBBBBBBBBBBBBCCCCCCCCCCCC
+  DDDDDDDDDDDDDDDDDDDDEEEEEEEEEEEEEEEEEEEECCCCCCCCCCCC
+  FFFFFFFFFFFFFGGGGGGGGGGGGGGGGGGGGGGGGGGGCCCCCCCCCCCC
+"
+
+# Combine the plots with the corrected rectangular design
+figure_3 <- 
+  wrapped_plots_list_c +     # Plot A
+  wrapped_f_psth_c +         # Plot B
+  wrapped_f_indices_c +      # Plot C
+  wrapped_discriminability_SSC_c + # Plot D
+  wrapped_discriminability_PSC_c + # Plot E
+  wrapped_control_diff +      # Plot F
+  wrapped_control_auc +      # Plot G
+  plot_layout(design = design) +
+  plot_annotation(tag_levels = 'a') &
+  theme(plot.tag = element_text(size = 32, face = "bold"))
+
+# Save the figure
+save_plots(figure_3, "figure_3", 
+           dir_path = R_figures, dpi = dpi_value, 
+           width = 24, height = 27)
+
+
+```
+
+## Figure 4
+
+### Figure 4A
+
+```{r Figure 4A, fig.show='hide'}
+
+# paired data
+df_neurons_c_i <- df_neurons[df_neurons$selected_c_i, ]
+
+# Calculate the overall median CV for all neurons
+df_cv_inacti <- df_neurons_c_i
+overall_median_cv <- median(df_cv_inacti$cv_inact, na.rm = TRUE)
+cat(sprintf("Overall Median CV across all neurons: %.3f\n", overall_median_cv))
+
+
+neuron_ids <- c(28, 142, 138, 60, 104, 73)  
+neuron_names <- c(
+  "Short~tau~neuron",
+  "Short~tau~neuron ",
+  " Short~tau~neuron",
+  "Long~tau~neuron",
+  "Long~tau~neuron ",
+  " Long~tau~neuron"
+)
+
+# Create a named vector for neuron names to use in the labeller
+neuron_labels <- setNames(neuron_names, c(28, 134, 131, 54, 97, 67))
+
+# Call the plotting function
+figure_4A <- compare_neuron_ac(
+  neuron_ids,
+  neuron_labels,
+  ac_control,
+  ac_inact,
+  c(0, 0.1, 0.2, 0.3),
+  maxTimeLag = maxTimeLag,
+  bin_size = bin_size
+)
+
+
+print(figure_4A)
+
+```
+
+### Figure 4B
+
+```{r Figure 4B, fig.show='hide'}
+
+# figures
+figure_4B <- compare_tau_paired(df_neurons_c_i$tau_control, 
+                                df_neurons_c_i$tau_inact,
+                                df_neurons_c_i$monkey, 
+                                monkey = "JQ",
+                                legend_pos = c(0.225, 1))
+
+```
+
+### Figure 4C
+
+```{r Figure 4C, fig.show='hide'}
+
+figure_4C <- hist_contrast_tau(df_neurons_c_i$tau_control, 
+                               df_neurons_c_i$tau_inact, 
+                               threshold_value, "JQ", y_max = 0.014,
+                               legend_pos = c(0.83, 0.9))
+
+# ACR modality test for firing rate
+cat("--- ACR Modality Test: Both Monkeys ---\n")
+print(modetest(df_neurons_c_i$tau_inact, method = "ACR"))
+
+# Count neurons for tau_c
+below_threshold_tau_c <- sum(df_neurons_c_i$tau_control < threshold_value)
+above_threshold_tau_c <- sum(df_neurons_c_i$tau_control >= threshold_value)
+# Count neurons for tau_i
+below_threshold_tau_i <- sum(df_neurons_c_i$tau_inact < threshold_value)
+above_threshold_tau_i <- sum(df_neurons_c_i$tau_inact >= threshold_value)
+# Calculate the percentage of change
+change_short_tau <- ((below_threshold_tau_i - below_threshold_tau_c) / below_threshold_tau_c) * 100
+change_long_tau <- ((above_threshold_tau_i - above_threshold_tau_c) / above_threshold_tau_c) * 100
+
+# Print the results
+cat("For tau_c (Control): \n")
+cat("Short tau neurons:", below_threshold_tau_c, "\n")
+cat("Long tau neurons:", above_threshold_tau_c, "\n\n")
+cat("For tau_i (Inactivation): \n")
+cat("Short tau neurons:", below_threshold_tau_i, "\n")
+cat("Long tau neurons :", above_threshold_tau_i, "\n\n")
+cat("Percentage change in short tau neurons from control to inactivation:", change_short_tau, "%\n")
+cat("Percentage change in long tau neurons from control to inactivation:", change_long_tau, "%\n")
+
+# Calculate the correlation between uFiring_delta and tau_delta
+correlation_result <- cor.test(df_neurons_c$uFiring_delta, df_neurons_c$tau_delta, method = "spearman")
+cat("Correlation coefficient for uFiring_delta and tau_delta:", correlation_result$estimate, "\n")
+cat("p-value:", correlation_result$p.value, "\n")
+
+
+```
+
+
+### Figure 4D
+
+```{r Figure 4D, fig.show='hide'}
+
+# Plot for Tau value
+figure_4D <- compare_sorted_tau(df_neurons_c_i$tau_control, 
+                                df_neurons_c_i$tau_inact, 
+                                df_neurons_c_i$tau_control, 
+                                threshold_value, 
+                                parameter_name = ylab(expression(paste("Timescale, ", tau, " (ms)")))$y
+)
+
+```
+
+
+### Figure 4EF
+
+```{r Figure 4EF, fig.show='hide'}
+
+# Define the set of variables
+plot_vars  <- c("tau_delta", "SSC_t_delta_norm", "SSC_s_delta_norm", 
+                "PSC_t_delta_norm", "PSC_s_delta_norm", "uFiring_delta_norm")
+var_labels_text  <- c("Tau values", "Visual transient", "Visual sustained", 
+                      "Popout transient", "Popout sustained", "Baseline Firing Rate")
+var_labels_expr  <- c(expression("Delta" ~ tau ~ "(ms)"), expression("Visual transient"), expression("Visual sustained"), 
+                   expression("Popout transient"), expression("Popout sustained"), expression("Δ Normalized firing rate"))
+
+## Across two monkeys
+figure_4E <- compare_tau_groups(
+  df = df_neurons_c_i,
+  condition = "delta",
+  plot_vars = plot_vars,
+  var_labels_text = var_labels_text,
+  var_labels_expr = var_labels_expr,
+  monkey = "JQ"
+)
+
+
+figure_4E$plots[[1]] <- figure_4E$plots[[1]] + scale_y_continuous(breaks = c(-120, 0, 160),
+                                                                  limits = c(-123, 200))
+print(figure_4E$report_table_vs_zero)
+print(figure_4E$report_table_vs_each_other)
+
+
+## For each monkey
+figure_4E_Q <- compare_tau_groups(
+  df = df_neurons_c_i,
+  condition = "delta",
+  plot_vars = plot_vars,
+  var_labels_text = var_labels_text,
+  var_labels_expr = var_labels_expr,
+  monkey = "Q"
+)
+  
+figure_4E_J <- compare_tau_groups(
+  df = df_neurons_c_i,
+  condition = "delta",
+  plot_vars = plot_vars,
+  var_labels_text = var_labels_text,
+  var_labels_expr = var_labels_expr,
+  monkey = "J"
+)
+
+figure_4E$report_table_vs_each_other
+figure_4E$report_table_vs_zero
+figure_4E_Q$report_table_vs_each_other
+figure_4E_Q$report_table_vs_zero
+figure_4E_J$report_table_vs_each_other
+figure_4E_J$report_table_vs_zero
+
+
+```
+
+
+### Save Figure 4
+
+```{r Save Figure 4, fig.show='hide'}
+
+# Combining wrapped elements 
+part_A <- (figure_4A)
+part_B_C <- (figure_4B / figure_4C) + 
+  plot_layout(widths = c(1, 1))
+part_A_B_C <- (part_A + plot_spacer() + part_B_C) + 
+  plot_layout(widths = c(3.2, 0.005, 1))
+part_D_E <- (figure_4D | figure_4E$plots[[1]]) + 
+  plot_layout(widths = c(2.25, 0.65))
+
+figure_4 <- 
+  (part_A_B_C / part_D_E) +
+  plot_layout(heights = c(2, 0.8)) + 
+  plot_annotation(tag_levels = 'a') & theme(plot.tag = element_text(size = 32, face = "bold"))
+
+save_plots(figure_4, "figure_4", 
+           dir_path = R_figures, dpi = dpi_value, 
+           width = 24, height = 18)
+
+```
+
+## Figure 5
+
+### Figure 5A
+
+
+```{r Figure 5A, fig.show='hide'}
+
+# Creating the regression model
+df_regression_model_2 <- data.frame(
+  timescales = df_neurons_c_i$tau_inact,
+  single_transient = df_neurons_c_i$SSC_t_inact,
+  popout_transient = df_neurons_c_i$PSC_t_inact,
+  single_sustained = df_neurons_c_i$SSC_s_inact,
+  popout_sustained = df_neurons_c_i$PSC_s_inact,
+  uFiring = df_neurons_c_i$uFiring_inact
+)
+
+# Robust regression
+robust_regression_model_2 <- rlm(timescales ~ 
+                                   single_transient + single_sustained +
+                                   popout_transient + popout_sustained + 
+                                   uFiring, 
+                                 data = df_regression_model_2)
+summary(robust_regression_model_2)
+
+# Use ggAVPLOTS to create ggplot2 plots
+bin_width_value <- 0.1
+plots_list_i <- ggAVPLOTS_compare(robust_regression_model_1, robust_regression_model_2, bin_width = bin_width_value)
+
+# Permutation test
+plots_list_perm_i <- rlm_permutation_test_coeffs(df_regression_model_2, timescales ~
+                                                   single_transient + single_sustained +
+                                                   popout_transient + popout_sustained +
+                                                   uFiring, dependent_var = "timescales",
+                                                 x_pos_list = c(Inf, -Inf, Inf, -Inf), seed_n=seed_n)
+
+# Add vertical lines to each plot in plots_list_perm_i
+for (i in 1:length(plots_list_perm_i$GGPLOTS)) {
+  plots_list_perm_i$GGPLOTS[[i]] <- plots_list_perm_i$GGPLOTS[[i]] +
+    geom_vline(xintercept = c(plots_list_perm_c$observed_coeffs[i+1]), linetype = "dashed", color = "black", size = 1)
+}
+
+
+# Embed the inset plot into the main plot
+for (i in 1:4) {
+  plots_list_i[[i]] <- plots_list_i[[i]] +
+    annotation_custom(grob = ggplotGrob(plots_list_perm_i$GGPLOTS[[i]]),
+                      xmin = -0.5, xmax = -0.2, ymin = 90, ymax = Inf)
+}
+plots_list_st_i <- plots_list_i[[1]]
+plots_list_ss_i <- plots_list_i[[2]]
+plots_list_pt_i <- plots_list_i[[3]]
+plots_list_ps_i <- plots_list_i[[4]]
+
+# Remove y-axis labels from specific plots
+plots_list_ss_i <- plots_list_ss_i + theme(axis.title.y = element_blank())
+plots_list_pt_i <- plots_list_pt_i + theme(axis.title.y = element_blank())
+plots_list_ps_i <- plots_list_ps_i + theme(axis.title.y = element_blank())
+
+
+```
+
+
+### Figure 5B 
+
+```{r Figure 5B,  fig.show='hide', warning=FALSE}
+
+# Plot 
+median_annotation_pos <- list(
+  short = list(
+    x = c(Inf, Inf, Inf, Inf),
+    y = c(-Inf, -Inf, -Inf, -Inf),
+    hjust = c(1, 1, 1, 1.087),
+    vjust = c(-1, -1, -1, -1)
+  ),
+  long = list(
+    x = c(Inf, Inf, Inf, Inf),
+    y = c(-Inf, -Inf, -Inf, -Inf),
+    hjust = c(1, 1, 1, 1),
+    vjust = c(0, 0, 0, 0)
+  )
+)
+
+# compare indices
+f_indices_i <- compare_visual_indices(
+  df_neurons_c_i, 
+  grouping_var = "tau_group", 
+  required_vars = c("SSC_t_delta_norm", "SSC_s_delta_norm",
+                    "PSC_t_delta_norm", "PSC_s_delta_norm"),
+  recode_map = list(
+               SSC_t_delta_norm = "Single transient",
+               SSC_s_delta_norm = "Single sustained",
+               PSC_t_delta_norm = "Popout transient",
+               PSC_s_delta_norm = "Popout sustained"),
+  legend_position = c(0.415, 0.75),  
+  legend_justification = c(0, 0), 
+  annotation_size = 7.5,
+  median_annotation_pos = median_annotation_pos,
+  y_axis_ticks = c(-20, 0, 20),
+  x_label = "Δ Modulation index",
+  plot_ncol = 2,
+  seed_n = seed_n
+)
+
+print(f_indices_i)
+
+
+# Calculate Wilcoxon signed-rank test for transient condition
+transient_test <- calculate_wilcoxon_effectSize_twoSample(
+  df_neurons_c_i$PSC_t_delta_norm,
+  df_neurons_c_i$SSC_t_delta_norm,
+  paired = TRUE
+)
+transient_p_value <- transient_test$p_value
+transient_effect_size <- transient_test$effect_size
+transient_psc_median <- median(df_neurons_c_i$PSC_t_delta_norm, na.rm = TRUE)
+transient_ssc_median <- median(df_neurons_c_i$SSC_t_delta_norm, na.rm = TRUE)
+transient_psc_mean <- mean(df_neurons_c_i$PSC_t_delta_norm, na.rm = TRUE) 
+transient_ssc_mean <- mean(df_neurons_c_i$SSC_t_delta_norm, na.rm = TRUE) 
+
+
+# Calculate Wilcoxon signed-rank test for sustained condition
+sustained_test <- calculate_wilcoxon_effectSize_twoSample(
+  df_neurons_c_i$PSC_s_delta_norm,
+  df_neurons_c_i$SSC_s_delta_norm,
+  paired = TRUE
+)
+sustained_p_value <- sustained_test$p_value
+sustained_effect_size <- sustained_test$effect_size
+sustained_psc_median <- round(median(df_neurons_c_i$PSC_s_delta_norm, na.rm = TRUE), 2)
+sustained_ssc_median <- round(median(df_neurons_c_i$SSC_s_delta_norm, na.rm = TRUE), 2)
+sustained_psc_mean <- round(mean(df_neurons_c_i$PSC_s_delta_norm, na.rm = TRUE), 2)   
+sustained_ssc_mean <- round(mean(df_neurons_c_i$SSC_s_delta_norm, na.rm = TRUE), 2) 
+
+
+# Create a summary table
+results_table <- tibble(
+  Condition = c("Transient", "Sustained"),
+  Effect_Size = c(transient_effect_size, sustained_effect_size),
+  P_Value = c(transient_p_value, sustained_p_value),
+  PSC_Median = c(transient_psc_median, sustained_psc_median),
+  SSC_Median = c(transient_ssc_median, sustained_ssc_median),
+  PSC_Mean = c(transient_psc_mean, sustained_psc_mean),    
+  SSC_Mean = c(transient_ssc_mean, sustained_ssc_mean)    
+)
+
+# Print the table
+cat("Wilcoxon Signed-Rank Test Results:\n")
+print(results_table)
+
+
+```
+
+### Figure 5C
+
+```{r Figure 5C, fig.show='hide'}
+
+# =========================================================================
+# DETECTABILITY ANALYSIS - CONTROL DATA
+# =========================================================================
+
+### Detectability Analysis for CONTROL Condition ###
+min_trials <- 20
+run_analysis <- F # Set to TRUE to re-run the decoding
+run_ci <- F # Set to TRUE to re-run the CI simulation
+
+# Define the two main stimulus conditions
+stimulus_conditions <- list(
+  ssc = list(stim = "SSC", type = "Single"),
+  psc = list(stim = "PSC", type = "Popout")
+)
+
+# Load trial data for the CONTROL detectability task
+detectability_trial_data_c <- list(
+  ssc_in = spike_data_InOut[["spike_count_control"]][["trials_spike_SSC_in"]],
+  ssc_out = spike_data_InOut[["spike_count_control"]][["trials_spike_SSC_out"]],
+  psc_in = spike_data_InOut[["spike_count_control"]][["trials_spike_PSC_in"]],
+  psc_out = spike_data_InOut[["spike_count_control"]][["trials_spike_PSC_out"]]
+)
+
+# Find neurons to exclude based on trial count
+indices_to_exclude_c <- detectability_trial_data_c |>
+  lapply(get_indices_below_threshold, threshold = min_trials) |>
+  Reduce(f = union)
+
+# Filter the master lists of neuron indices for the CONTROL condition
+short_tau_indices_detect_c <- short_group_c_idx[!short_group_c_idx %in% indices_to_exclude_c]
+long_tau_indices_detect_c  <- long_group_c_idx[!long_group_c_idx %in% indices_to_exclude_c]
+
+cat("Filtered CONTROL Detectability neuron counts:\n")
+cat("Short-tau neurons:", length(short_tau_indices_detect_c), "\n")
+cat("Long-tau neurons:", length(long_tau_indices_detect_c), "\n")
+
+# Load or Run Neuron-Dropping Analysis for CONTROL data
+detectability_results_c <- lapply(stimulus_conditions, function(cond) {
+  
+  stim_prefix <- tolower(cond$stim)
+  
+  # Define file paths for CONTROL detectability results
+  files <- list(
+    short = paste0(decodingResults, "control_", "detectability_", cond$stim, "_short.dat"),
+    long  = paste0(decodingResults, "control_", "detectability_", cond$stim, "_long.dat")
+  )
+  
+  if (run_analysis) {
+    cat("Running CONTROL Detectability decoding for", cond$stim, "...\n")
+    
+    params <- list(k_fold = 3, resampling_k = 500, 
+                   perform_pca = TRUE, 
+                   num_components = 3, 
+                   time_periods = "Transient = [35:50] | Sustained = [50:80]", 
+                   seed_n = seed_n) 
+    
+    # Run for short-tau group
+    results_short <- do.call(perform_binary_dropping_decoding, c(list(
+      in_trials = detectability_trial_data_c[[paste0(stim_prefix, "_in")]],
+      out_trials = detectability_trial_data_c[[paste0(stim_prefix, "_out")]],
+      group_indices = short_tau_indices_detect_c), params))
+    saveRDS(results_short, file = files$short)
+    
+    # Run for long-tau group
+    results_long <- do.call(perform_binary_dropping_decoding, c(list(
+      in_trials = detectability_trial_data_c[[paste0(stim_prefix, "_in")]],
+      out_trials = detectability_trial_data_c[[paste0(stim_prefix, "_out")]],
+      group_indices = long_tau_indices_detect_c), params))
+    saveRDS(results_long, file = files$long)
+    
+    return(list(short = results_short, long = results_long))
+    
+  } else {
+    cat("Loading pre-computed CONTROL Detectability results for", cond$stim, "...\n")
+    
+    return(list(
+      short = readRDS(files$short),
+      long  = readRDS(files$long)
+    ))
+  }
+})
+
+# Generate or load the chance-level confidence intervals for the CONTROL condition
+detectability_CI_c <- lapply(stimulus_conditions, function(cond) {
+  
+  stim_prefix <- tolower(cond$stim)
+  
+  # Define file paths for the CI results
+  files <- list(
+    short = paste0(decodingResults, "control_", "detectability_CI_", cond$stim, "_short.dat"),
+    long  = paste0(decodingResults, "control_", "detectability_CI_", cond$stim, "_long.dat")
+  )
+  
+  if (run_ci) {
+    cat("Running CONTROL chance-level CI simulation for", cond$stim, "...\n")
+    
+    # Parameters for the CI simulation
+    params <- list(
+      k_fold = 3, 
+      min_neurons = 3, # num_components fpr PCA
+      max_neurons = 120, # The first 120 sizes
+      n_simulations = 1000, 
+      seed_n = seed_n
+    )
+    
+    # Generate CI curve for the short-tau group
+    ci_short <- generate_binary_chance_ci(
+      group_indices = short_tau_indices_detect_c,
+      in_trials = detectability_trial_data_c[[paste0(stim_prefix, "_in")]],
+      out_trials = detectability_trial_data_c[[paste0(stim_prefix, "_out")]],
+      k_fold = params$k_fold,
+      min_neurons = params$min_neurons,
+      max_neurons = params$max_neurons,
+      n_simulations = params$n_simulations,
+      seed_n = params$seed_n
+    )
+    saveRDS(ci_short, file = files$short)
+    
+    # Generate CI curve for the long-tau group
+    ci_long <- generate_binary_chance_ci(
+      group_indices = long_tau_indices_detect_c,
+      in_trials = detectability_trial_data_c[[paste0(stim_prefix, "_in")]],
+      out_trials = detectability_trial_data_c[[paste0(stim_prefix, "_out")]],
+      k_fold = params$k_fold,
+      min_neurons = params$min_neurons,
+      max_neurons = params$max_neurons,
+      n_simulations = params$n_simulations,
+      seed_n = params$seed_n
+    )
+    saveRDS(ci_long, file = files$long)
+    
+    return(list(short = ci_short, long = ci_long))
+    
+  } else {
+    cat("Loading pre-computed CONTROL chance-level CI for", cond$stim, "...\n")
+    
+    return(list(
+      short = readRDS(files$short),
+      long  = readRDS(files$long)
+    ))
+  }
+})
+
+
+
+# Process results and create plots for CONTROL data
+detectability_plots_c <- list()
+detectability_control <- list()
+
+for (stim_name in names(stimulus_conditions)) {
+  stim_results <- detectability_results_c[[stim_name]]
+  ci_results   <- detectability_CI_c[[stim_name]]
+  
+  # Process raw decoding accuracies
+  detectability_short_c <- process_binary_decoding_results(stim_results$short$accuracies)
+  detectability_long_c  <- process_binary_decoding_results(stim_results$long$accuracies)
+  
+  # Build the final data structure
+  detectability_control[[stim_name]] <- list(
+    short = list(
+      processed = detectability_short_c, 
+      ci = ci_results$short 
+    ),
+    long = list(
+      processed = detectability_long_c,
+      ci = ci_results$long
+    )
+  )
+}
+
+# =========================================================================
+# DETECTABILITY ANALYSIS - INACTIVATION DATA
+# =========================================================================
+
+### Detectability Analysis for INACTIVATION Condition ###
+min_trials <- 20
+run_analysis <- F # Set to TRUE to re-run the decoding
+run_ci <- F # Set to TRUE to re-run the CI simulation
+
+# Define the two main stimulus conditions
+stimulus_conditions <- list(
+  ssc = list(stim = "SSC", type = "Single"),
+  psc = list(stim = "PSC", type = "Popout")
+)
+
+# Load trial data for the INACTIVATION detectability task
+detectability_trial_data_i <- list(
+  ssc_in  = spike_data_InOut[["spike_count_inact"]][["trials_spike_SSC_in"]],
+  ssc_out = spike_data_InOut[["spike_count_inact"]][["trials_spike_SSC_out"]],
+  psc_in  = spike_data_InOut[["spike_count_inact"]][["trials_spike_PSC_in"]],
+  psc_out = spike_data_InOut[["spike_count_inact"]][["trials_spike_PSC_out"]]
+)
+
+# Find neurons to exclude based on trial count
+indices_to_exclude_i <- detectability_trial_data_i |>
+  lapply(get_indices_below_threshold, threshold = min_trials) |>
+  Reduce(f = union)
+
+# Filter the master lists of neuron indices for the INACTIVATION condition
+short_group_c_i <- df_neurons$tau_group == "short-t" & df_neurons$selected_c_i
+short_group_c_i_idx <- df_neurons[short_group_c_i, ]$neuron_id
+long_group_c_i <- df_neurons$tau_group == "long-t" & df_neurons$selected_c_i
+long_group_c_i_idx <- df_neurons[long_group_c_i, ]$neuron_id
+
+short_tau_indices_detect_i <- short_group_c_i_idx[!short_group_c_i_idx %in% indices_to_exclude_i]
+long_tau_indices_detect_i  <- long_group_c_i_idx[!long_group_c_i_idx %in% indices_to_exclude_i]
+
+cat("Filtered INACTIVATION Detectability neuron counts:\n")
+cat("Short-tau neurons:", length(short_tau_indices_detect_i), "\n")
+cat("Long-tau neurons:", length(long_tau_indices_detect_i), "\n")
+
+# Load or Run Neuron-Dropping Analysis for INACTIVATION data
+detectability_results_i <- lapply(stimulus_conditions, function(cond) {
+  
+  stim_prefix <- tolower(cond$stim)
+  
+  # Define file paths for INACTIVATION detectability results
+  files <- list(
+    short = paste0(decodingResults, "inacti_", "detectability_", cond$stim, "_short.dat"),
+    long  = paste0(decodingResults, "inacti_", "detectability_", cond$stim, "_long.dat")
+  )
+  
+  if (run_analysis) {
+    cat("Running INACTIVATION Detectability decoding for", cond$stim, "...\n")
+    
+    params <- list(k_fold = 3, resampling_k = 500, 
+                   perform_pca = TRUE, 
+                   num_components = 3, 
+                   time_periods = "Transient = [35:50] | Sustained = [50:80]", 
+                   seed_n = seed_n) 
+    
+    # Run for short-tau group
+    results_short <- do.call(perform_binary_dropping_decoding, c(list(
+      in_trials = detectability_trial_data_i[[paste0(stim_prefix, "_in")]],
+      out_trials = detectability_trial_data_i[[paste0(stim_prefix, "_out")]],
+      group_indices = short_tau_indices_detect_i), params))
+    saveRDS(results_short, file = files$short)
+    
+    # Run for long-tau group
+    results_long <- do.call(perform_binary_dropping_decoding, c(list(
+      in_trials = detectability_trial_data_i[[paste0(stim_prefix, "_in")]],
+      out_trials = detectability_trial_data_i[[paste0(stim_prefix, "_out")]],
+      group_indices = long_tau_indices_detect_i), params))
+    saveRDS(results_long, file = files$long)
+    
+    return(list(short = results_short, long = results_long))
+    
+  } else {
+    cat("Loading pre-computed INACTIVATION Detectability results for", cond$stim, "...\n")
+    
+    return(list(
+      short = readRDS(files$short),
+      long  = readRDS(files$long)
+    ))
+  }
+})
+
+# Generate or load the chance-level confidence intervals for the INACTIVATION condition
+detectability_CI_i <- lapply(stimulus_conditions, function(cond) {
+  
+  stim_prefix <- tolower(cond$stim)
+  
+  # Define file paths for the CI results
+  files <- list(
+    short = paste0(decodingResults, "inacti_", "detectability_CI_", cond$stim, "_short.dat"),
+    long  = paste0(decodingResults, "inacti_", "detectability_CI_", cond$stim, "_long.dat")
+  )
+  
+  if (run_ci) {
+    cat("Running INACTIVATION chance-level CI simulation for", cond$stim, "...\n")
+    
+    # Parameters for the CI simulation
+    params <- list(
+      k_fold = 3, 
+      min_neurons = 3, # num_components for PCA
+      max_neurons = 120, # The first 120 sizes
+      n_simulations = 1000, 
+      seed_n = seed_n
+    )
+    
+    # Generate CI curve for the short-tau group
+    ci_short <- generate_binary_chance_ci(
+      group_indices = short_tau_indices_detect_i,
+      in_trials = detectability_trial_data_i[[paste0(stim_prefix, "_in")]],
+      out_trials = detectability_trial_data_i[[paste0(stim_prefix, "_out")]],
+      k_fold = params$k_fold,
+      min_neurons = params$min_neurons,
+      max_neurons = params$max_neurons,
+      n_simulations = params$n_simulations,
+      seed_n = params$seed_n
+    )
+    saveRDS(ci_short, file = files$short)
+    
+    # Generate CI curve for the long-tau group
+    ci_long <- generate_binary_chance_ci(
+      group_indices = long_tau_indices_detect_i,
+      in_trials = detectability_trial_data_i[[paste0(stim_prefix, "_in")]],
+      out_trials = detectability_trial_data_i[[paste0(stim_prefix, "_out")]],
+      k_fold = params$k_fold,
+      min_neurons = params$min_neurons,
+      max_neurons = params$max_neurons,
+      n_simulations = params$n_simulations,
+      seed_n = params$seed_n
+    )
+    saveRDS(ci_long, file = files$long)
+    
+    return(list(short = ci_short, long = ci_long))
+    
+  } else {
+    cat("Loading pre-computed INACTIVATION chance-level CI for", cond$stim, "...\n")
+    
+    return(list(
+      short = readRDS(files$short),
+      long  = readRDS(files$long)
+    ))
+  }
+})
+
+# Process results and create final data structure for INACTIVATION
+detectability_inactivation <- list()
+
+for (stim_name in names(stimulus_conditions)) {
+  stim_results <- detectability_results_i[[stim_name]]
+  ci_results   <- detectability_CI_i[[stim_name]]
+  
+  # Process raw decoding accuracies
+  processed_short <- process_binary_decoding_results(stim_results$short$accuracies)
+  processed_long  <- process_binary_decoding_results(stim_results$long$accuracies)
+  
+  # Build the final data structure, now including the correct CI
+  detectability_inactivation[[stim_name]] <- list(
+    short = list(
+      processed = processed_short, 
+      ci = ci_results$short 
+    ),
+    long = list(
+      processed = processed_long,
+      ci = ci_results$long
+    )
+  )
+}
+
+
+# Generate the plot using the processed data objects
+diff_detectability_plot <- compare_detectability_curves(
+  control_data = detectability_control,
+  inactivation_data = detectability_inactivation,
+  trial_type_info = stimulus_conditions,
+  min_neurons = 3,
+  y_label = "Δ Decoding accuracy\n(detectability, %)",
+  y_breaks = seq(-20, 0, by = 5),
+  y_limits = c(-20, 1)
+)
+
+# Add the x-axis label using the standard labs() function
+diff_detectability_plot <- diff_detectability_plot +
+  labs(x = 'Number of neurons')
+
+# Display the final plot
+print(diff_detectability_plot)
+
+
+```
+
+### Figure 5D
+
+```{r Figure 5D, fig.show='hide'}
+
+# =========================================================================
+# DISCRIMINABILITY ANALYSIS - INACTIVATION DATA
+# =========================================================================
+
+min_trials_per_loc <- 20 # Set a minimum trial count for each location
+run_analysis <- F     # Set to TRUE to re-run the decoding
+run_ci <- F           # Set to TRUE to re-run the CI simulation
+
+# Stimulus conditions remain the same
+stimulus_conditions <- list(
+  ssc = list(stim = "SSC", type = "Single"),
+  psc = list(stim = "PSC", type = "Popout")
+)
+
+# Load trial data for the INACTIVATION discriminability task
+discriminability_trial_data_i <- list(
+  ssc_counts = spike_data_loc[["inactivation"]][["SSC"]][["spike_counts"]],
+  ssc_locations = spike_data_loc[["inactivation"]][["SSC"]][["trial_locations"]],
+  psc_counts = spike_data_loc[["inactivation"]][["PSC"]][["spike_counts"]],
+  psc_locations = spike_data_loc[["inactivation"]][["PSC"]][["trial_locations"]]
+)
+
+# Find neurons to exclude if any location has too few trials
+get_low_trial_indices <- function(locations_list, threshold) {
+  which(sapply(locations_list, function(locs) {
+    any(table(locs) < threshold)
+  }))
+}
+
+indices_to_exclude_ssc_i <- get_low_trial_indices(discriminability_trial_data_i$ssc_locations, min_trials_per_loc)
+indices_to_exclude_psc_i <- get_low_trial_indices(discriminability_trial_data_i$psc_locations, min_trials_per_loc)
+indices_to_exclude_i <- union(indices_to_exclude_ssc_i, indices_to_exclude_psc_i)
+
+
+# Filter the master lists of neuron indices for the INACTIVATION condition
+short_tau_indices_discrim_i <- short_group_c_i_idx[!short_group_c_i_idx %in% indices_to_exclude_i]
+long_tau_indices_discrim_i  <- long_group_c_i_idx[!long_group_c_i_idx %in% indices_to_exclude_i]
+
+cat("Filtered INACTIVATION Discriminability neuron counts:\n")
+cat("Short-tau neurons:", length(short_tau_indices_discrim_i), "\n")
+cat("Long-tau neurons:", length(long_tau_indices_discrim_i), "\n")
+
+
+# Load or Run Neuron-Dropping Analysis for INACTIVATION data
+discriminability_results_i <- lapply(stimulus_conditions, function(cond) {
+  
+  stim_prefix <- tolower(cond$stim)
+  
+  # Define file paths for INACTIVATION discriminability results
+  files <- list(
+    short = paste0(decodingResults, "inacti_", "discriminability_", cond$stim, "_short.dat"),
+    long  = paste0(decodingResults, "inacti_", "discriminability_", cond$stim, "_long.dat")
+  )
+  
+  if (run_analysis) {
+    cat("Running INACTIVATION Discriminability decoding for", cond$stim, "...\n")
+    
+    params <- list(k_fold = 3, resampling_k = 500,
+                   perform_pca = TRUE,
+                   num_components = 3,
+                   time_periods = "Transient = [35:50] | Sustained = [50:80]",
+                   step_size = 2,
+                   seed_n = seed_n)
+    
+    # Run for short-tau group
+    results_short <- do.call(perform_multiclass_neuron_dropping, c(list(
+      spike_counts_list = discriminability_trial_data_i[[paste0(stim_prefix, "_counts")]],
+      locations_list = discriminability_trial_data_i[[paste0(stim_prefix, "_locations")]],
+      group_indices = short_tau_indices_discrim_i), params))
+    saveRDS(results_short, file = files$short)
+    
+    # Run for long-tau group
+    results_long <- do.call(perform_multiclass_neuron_dropping, c(list(
+      spike_counts_list = discriminability_trial_data_i[[paste0(stim_prefix, "_counts")]],
+      locations_list = discriminability_trial_data_i[[paste0(stim_prefix, "_locations")]],
+      group_indices = long_tau_indices_discrim_i), params))
+    saveRDS(results_long, file = files$long)
+    
+    return(list(short = results_short, long = results_long))
+    
+  } else {
+    cat("Loading pre-computed INACTIVATION Discriminability results for", cond$stim, "...\n")
+    
+    return(list(
+      short = readRDS(files$short),
+      long  = readRDS(files$long)
+    ))
+  }
+})
+
+
+# Generate or load the chance-level CIs for the Discriminability task
+discriminability_CI_i <- lapply(stimulus_conditions, function(cond) {
+  
+  stim_prefix <- tolower(cond$stim)
+  
+  # Define file paths for the CI results
+  files <- list(
+    short = paste0(decodingResults, "inacti_", "discriminability_CI_", cond$stim, "_short.dat"),
+    long  = paste0(decodingResults, "inacti_", "discriminability_CI_", cond$stim, "_long.dat")
+  )
+  
+  if (run_ci) {
+    cat("Running INACTIVATION chance-level CI simulation for", cond$stim, "...\n")
+    
+    num_locs <- length(unique(discriminability_trial_data_i[[paste0(stim_prefix, "_locations")]][[1]]))
+    
+    params <- list(
+      k_fold = 3,
+      min_neurons = 3,
+      max_neurons = 120,
+      n_simulations = 1000,
+      seed_n = seed_n
+    )
+    
+    # Generate CI curve for the short-tau group
+    ci_short <- generate_multiclass_chance_ci(
+      locations_list = discriminability_trial_data_i[[paste0(stim_prefix, "_locations")]],
+      group_indices = short_tau_indices_discrim_i,
+      num_locations = num_locs,
+      k_fold = params$k_fold,
+      min_neurons = params$min_neurons,
+      max_neurons = params$max_neurons,
+      n_simulations = params$n_simulations,
+      seed_n = params$seed_n
+    )
+    saveRDS(ci_short, file = files$short)
+    
+    # Generate CI curve for the long-tau group
+    ci_long <- generate_multiclass_chance_ci(
+      locations_list = discriminability_trial_data_i[[paste0(stim_prefix, "_locations")]],
+      group_indices = long_tau_indices_discrim_i,
+      num_locations = num_locs,
+      k_fold = params$k_fold,
+      min_neurons = params$min_neurons,
+      max_neurons = params$max_neurons,
+      n_simulations = params$n_simulations,
+      seed_n = params$seed_n
+    )
+    saveRDS(ci_long, file = files$long)
+    
+    return(list(short = ci_short, long = ci_long))
+    
+  } else {
+    cat("Loading pre-computed INACTIVATION chance-level CI for", cond$stim, "...\n")
+    
+    return(list(
+      short = readRDS(files$short),
+      long  = readRDS(files$long)
+    ))
+  }
+})
+
+
+# Process results for INACTIVATION data
+discriminability_inactivation <- list()
+
+for (stim_name in names(stimulus_conditions)) {
+  
+  stim_results <- discriminability_results_i[[stim_name]]
+  ci_results   <- discriminability_CI_i[[stim_name]]
+  
+  # Process raw decoding accuracies
+  processed_short <- process_multiclass_decoding_results(stim_results$short$accuracies)
+  processed_long  <- process_multiclass_decoding_results(stim_results$long$accuracies)
+  
+  # Build the final data structure
+  discriminability_inactivation[[stim_name]] <- list(
+    short = list(
+      processed = processed_short,
+      ci = ci_results$short
+    ),
+    long = list(
+      processed = processed_long,
+      ci = ci_results$long
+    )
+  )
+}
+
+cat("\n--- Inactivation Analysis Complete ---\n")
+cat("Results are stored in the 'discriminability_inactivation' object.\n")
+
+
+# Generate the plot
+diff_discriminability_plot <- compare_discriminability_curves(
+  control_data = discriminability_control,
+  inactivation_data = discriminability_inactivation,
+  trial_type_info = stimulus_conditions,
+  y_label = "Δ Decoding accuracy\n(discriminability, %)",
+  y_breaks = seq(-40, 0, by = 10),
+  y_limits = c(-40, 1)
+)
+
+# Add the x-axis label using the standard labs() function
+diff_discriminability_plot <- diff_discriminability_plot +
+  labs(x = 'Number of neurons')
+
+# Display the final plot
+print(diff_discriminability_plot)
+
+```
+
+### Figure 5E
+
+```{r Figure 5E, fig.show='hide'}
+
+# Analyze the difference in AUC between control and inactivation
+delta_auc_detectability <- analyze_auc(
+  SSC_data_c = detectability_control$ssc,
+  PSC_data_c = detectability_control$psc,
+  SSC_data_i = detectability_inactivation$ssc,
+  PSC_data_i = detectability_inactivation$psc,
+  y_limits = c(-80, 18),
+  y_ticks = seq(-80, 0, by = 20),
+  y_position_significance = list(
+    c(5, 5, 14),
+    c(5, 5, 14),
+    c(5, 5, 14),
+    c(5, 5, 14)
+  ),
+  offset = 0.7,
+  seed_n = seed_n
+)
+
+delta_auc_detectability$plot_auc <- delta_auc_detectability$plot_auc + ylab("Δ AUC for detectability (%)")
+
+# delta_auc_detectability <- analyze_auc(
+#   SSC_data_c = detectability_control$ssc,
+#   PSC_data_c = detectability_control$psc,
+#   SSC_data_i = detectability_inactivation$ssc,
+#   PSC_data_i = detectability_inactivation$psc,
+#   y_limits = c(-10, 5),
+#   y_ticks = c(-10, 0),
+#   y_position_significance = list(
+#     c(5, 5, 7),
+#     c(5, 5, 7),
+#     c(5, 5, 7),
+#     c(5, 5, 7)
+#   ),
+#   offset = 0.7,
+#   seed_n = seed_n
+# )
+
+
+# To display the plot:
+print(delta_auc_detectability$plot_auc)
+
+# To print stats:
+print(delta_auc_detectability$stats_short_vs_long)
+print(delta_auc_detectability$stats_vs_zero)
+
+```
+
+
+### Figure 5F
+
+```{r Figure 5F, fig.show='hide'}
+
+# Analyze the difference in AUC between control and inactivation
+delta_auc_discriminability <- analyze_auc(
+  SSC_data_c = discriminability_control$ssc,
+  PSC_data_c = discriminability_control$psc,
+  SSC_data_i = discriminability_inactivation$ssc,
+  PSC_data_i = discriminability_inactivation$psc,
+  y_limits = c(-80, 18),
+  y_ticks = seq(-80, 0, by = 20),
+  y_position_significance = list(
+    c(5, 5, 14),
+    c(5, 5, 14),
+    c(5, 5, 14),
+    c(5, 5, 14)
+  ),
+  offset = 0.7,
+  seed_n = seed_n
+)
+
+delta_auc_discriminability$plot_auc <- delta_auc_discriminability$plot_auc + ylab("Δ AUC for discriminability (%)")
+
+
+# To display the plot:
+print(delta_auc_discriminability$plot_auc)
+
+# To print stats:
+print(delta_auc_discriminability$stats_short_vs_long)
+print(delta_auc_discriminability$stats_vs_zero)
+
+```
+
+### Save Figure 5
+
+```{r Save Figure 5, fig.show='hide'}
+
+# Wrapping individual plot sections
+wrapped_plots_list_i <- wrap_elements(plots_list_st_i | plots_list_ss_i | plots_list_pt_i | plots_list_ps_i)
+wrapped_f_indices_i <- wrap_elements(f_indices_i$plot)
+wrapped_diff_detect <- wrap_elements(diff_detectability_plot)
+wrapped_delta_auc_detect <- wrap_elements(delta_auc_detectability$plot_auc)
+wrapped_diff_discri <- wrap_elements(diff_discriminability_plot)
+wrapped_delta_auc_discri <- wrap_elements(delta_auc_discriminability$plot_auc)
+
+panel_A <- wrapped_plots_list_i
+panel_B <- wrapped_f_indices_i 
+panel_C_D <- (wrapped_diff_detect / wrapped_diff_discri)
+panel_B_C_D <- (panel_B | panel_C_D) + plot_layout(widths = c(1, 1.2))
+panel_E_F <- (wrapped_delta_auc_detect | wrapped_delta_auc_discri) + plot_layout(widths = c(1, 1))
+
+figure_5 <-
+  (panel_A / panel_B_C_D / panel_E_F) +
+  plot_layout(heights = c(1, 1.6, 0.8)) +
+  plot_annotation(tag_levels = 'a') &
+  theme(plot.tag = element_text(size = 32, face = "bold"))
+
+save_plots(figure_5, "figure_5",
+           dir_path = R_figures, dpi = dpi_value,
+           width = 26, height = 26)
+
+
+```
+
+
+## Supplementary Material
+
+### Figure S1
+
+```{r Figure S1, fig.show='hide'}
+
+# Call the function
+figure_S1_c <- plot_density_hist(df_neurons$r2_control, "Control", "#004BFF",
+                                 x_label = "R-squared values", x_intercept = 0.3,
+                                 x_break = c(0, 0.3, 0.5, 0.7, 1),
+                                 y_break = c(0, 1, 2, 3, 4, 5),
+                                 y_lim = c(0, 5.6)) 
+
+figure_S1_i <- plot_density_hist(df_neurons$r2_inact, "Inactivation", "#00FF35",
+                                 x_label = "R-squared values", x_intercept = 0.3,
+                                 x_break = c(0, 0.3, 0.5, 0.7, 1),
+                                 y_break = c(0, 1, 2, 3, 4, 5),
+                                 y_lim = c(0, 5.6))
+
+# Remove y-axis labels from specific plots
+figure_S1_i <- figure_S1_i + theme(axis.title.y = element_blank())
+
+# figure_S1
+figure_S1 <- (figure_S1_c | figure_S1_i) + 
+  plot_annotation(tag_levels = 'a') &
+  theme(plot.tag = element_text(size = 32, face = "bold"))
+
+# Save as SVG and PNG
+save_plots(figure_S1, "figure_S1", 
+           dir_path = R_figures, dpi = dpi_value, 
+           width = 18, height = 8)
+
+
+# 1. Check the mean R² for control
+control_r2 <- df_neurons$r2_control
+cat("Overall Mean R²:", round(mean(control_r2), 2), "\n")
+# 2. Check the mean R² for each monkey
+mean_q <- mean(df_neurons[df_neurons$monkey == 'Q', ]$r2_control)
+mean_j <- mean(df_neurons[df_neurons$monkey == 'J', ]$r2_control)
+cat("Mean R² for Monkey J (inact):", round(mean_j, 2), "\n")
+cat("Mean R² for Monkey Q (control):", round(mean_q, 2), "\n")
+# 3. Count neurons with poor fits (R² < 0.3)
+poor_fits_count <- sum(control_r2 < 0.3)
+cat("Number of neurons with R² < 0.3:", poor_fits_count, "\n")
+# 4. Calculate the remaining neurons for analysis 
+total_neurons <- length(control_r2)
+remaining_neurons <- total_neurons - poor_fits_count
+cat("Total neurons before exclusion:", total_neurons, "\n")
+cat("Remaining neurons for analysis:", remaining_neurons, "\n")
+
+```
+
+### Figure S2
+
+```{r Figure S2, fig.show='hide'}
+
+# Each half
+tau_split_half1 <- df_neurons_c$tau_split_half1
+tau_split_half2 <- df_neurons_c$tau_split_half2
+
+
+# Call the function for both monkeys ("JQ")
+figure_S2_halves <- plot_tau_split_half(
+  tau_group1 = tau_split_half1,
+  tau_group2 = tau_split_half2,
+  group1_name = "1st half",
+  group2_name = "2nd half",
+  which_monkey    = which_monkey_c,
+  monkey          = "JQ"
+)
+
+# figure_S2_1st_half <- plot_tau_split_half(
+#   tau_group1 = tau_control,
+#   tau_group2 = tau_split_half1,
+#   group1_name = "full session",
+#   group2_name = "1st half",
+#   which_monkey    = which_monkey_c,
+#   monkey          = "JQ"
+# )
+# 
+# figure_S2_2nd_half <- plot_tau_split_half(
+#   tau_group1 = tau_control,
+#   tau_group2 = tau_split_half2,
+#   group1_name = "full session",
+#   group2_name = "2nd half", 
+#   which_monkey    = which_monkey_c,
+#   monkey          = "JQ"
+# )
+
+# 1st Half
+monkey_JQ_1st_half <- tau_density_hist(tau_split_half1, 
+                                   "1st half", 
+                                   color_str = '#f58231',
+                                   y_max = 0.014,
+                                   x_ticks = c(0, 50, 100, 150))
+# 2nd Half
+monkey_JQ_2nd_half <- tau_density_hist(tau_split_half2, 
+                                   "2nd half", 
+                                   color_str = '#469990',
+                                   y_max = 0.013,
+                                   x_ticks = c(0, 50, 100, 150))
+# # Full session
+# monkey_JQ_observed <- tau_density_hist(tau_control_data$BothMonkeys, 
+#                                    "Full session",
+#                                    y_max = 0.011)
+
+# Wrapping individual plot sections
+figure_S2A <- wrap_elements(figure_S2_halves)
+figure_S2B <- wrap_elements((monkey_JQ_1st_half$plot) | (monkey_JQ_2nd_half$plot + theme(axis.title.y = element_blank())))
+
+# Combining wrapped elements 
+figure_S2 <- (figure_S2A | figure_S2B) + 
+  plot_layout(widths = c(1, 2)) +
+  plot_annotation(tag_levels = 'a') &
+  theme(plot.tag = element_text(size = 32, face = "bold"))
+
+save_plots(figure_S2, "figure_S2", 
+           dir_path = R_figures, dpi = dpi_value, 
+           width = 21, height = 7)
+
+
+```
+
+### Figure S3
+
+```{r Figure S3, fig.show='hide'}
+
+figure_S3 <- plot_laminar_probability(
+    df_neurons_c,
+    short_group_name = 'short-t',
+    long_group_name = 'long-t'
+)
+
+save_plots(figure_S3, "figure_S3", 
+           dir_path = R_figures, dpi = dpi_value, 
+           width = 10, height = 12)
+
+```
+
+### Figure S4
+
+```{r Figure S4, fig.show='hide'}
+
+# Create the 2x2 contingency table 
+contingency_table <- table(df_neurons_c$tau_group, df_neurons_c$type)
+print(contingency_table)
+# Run the Chi-squared test
+# We use `correct = FALSE` to get the classic Pearson's chi-squared result.
+chi_squared_result <- chisq.test(contingency_table, correct = FALSE)
+print(chi_squared_result)
+
+
+# Single-unit 
+df_neurons_SUA <- df_neurons_c[df_neurons_c$type == "SINGLE-UNIT", ]
+monkey_JQ_SUA <- tau_density_hist(df_neurons_SUA$tau_control, 
+                                  "Single-unit", 
+                                  color_str = '#f58231',
+                                  y_max = 0.017,
+                                  show_dip = FALSE,
+                                  x_ticks = c(0, 50, 100, 150),
+                                  bins = 14)
+# ACR modality test
+print(modetest(df_neurons_SUA$tau_control, method = "ACR"))
+
+# Multi-unit
+df_neurons_MUA <- df_neurons_c[df_neurons_c$type == "MULTI-UNIT", ]
+monkey_JQ_MUA <- tau_density_hist(df_neurons_MUA$tau_control, 
+                                  "Multi-unit", 
+                                  color_str = '#469990',
+                                  y_max = 0.012,
+                                  show_dip = FALSE,
+                                  x_ticks = c(0, 50, 100, 150))
+
+# ACR modality test
+print(modetest(df_neurons_MUA$tau_control, method = "ACR"))
+
+# Print bandwidth 
+bw_SUA <- density(df_neurons_SUA$tau_control, adjust = 1)$bw
+bw_MUA <- density(df_neurons_MUA$tau_control, adjust = 1)$bw
+bw_SUA; bw_MUA
+
+
+# Wrapping individual plot sections
+figure_S4A <- wrap_elements(monkey_JQ_SUA$plot) 
+figure_S4B <- wrap_elements(monkey_JQ_MUA$plot + theme(axis.title.y = element_blank()))
+
+# Combining wrapped elements 
+figure_S4 <- (figure_S4A + figure_S4B) + 
+  # plot_layout(heights = c(1, 1)) +
+  plot_annotation(tag_levels = 'a') &
+  theme(plot.tag = element_text(size = 32, face = "bold"))
+
+save_plots(figure_S4, "figure_S4", 
+           dir_path = R_figures, dpi = dpi_value, 
+           width = 16, height = 8)
+
+
+```
+
+### Figure S5
+
+```{r Figure S5, fig.show='hide'}
+
+uFiring_control <- df_neurons_c$uFiring_control
+which_monkey <- df_neurons_c$monkey
+
+uFiring_control_data <- list(
+  BothMonkeys = uFiring_control,
+  Monkey_Q = uFiring_control[which_monkey == "Q"],
+  Monkey_J = uFiring_control[which_monkey == "J"]
+)
+
+monkey_JQ_hist_uFiring <- plot_distribution(uFiring_control_data$BothMonkeys, 
+                                                 "Both Monkeys",
+                                                 x_axis_label = "Baseline firing rate (Hz)",
+                                                 y_max = 0.035,
+                                                 show_median = TRUE)
+monkey_Q_hist_uFiring <- plot_distribution(uFiring_control_data$Monkey_Q, 
+                                                "Monkey Q",
+                                                "#fd79a8",
+                                                x_axis_label = "Baseline firing rate (Hz)",
+                                                y_max = 0.03,
+                                                show_median = TRUE)
+monkey_J_hist_uFiring <- plot_distribution(uFiring_control_data$Monkey_J, 
+                                                "Monkey J",
+                                                "#6c5ce7",
+                                                x_axis_label = "Baseline firing rate (Hz)",
+                                                y_max = 0.04,
+                                                show_median = TRUE)
+
+figure_S5A <- wrap_elements(monkey_Q_hist_uFiring | (monkey_J_hist_uFiring + theme(axis.title.y = element_blank())))
+figure_S5B <- wrap_elements(monkey_JQ_hist_uFiring)
+
+# Combining wrapped elements 
+figure_S5 <- (figure_S5A + figure_S5B) + 
+  plot_layout(widths = c(2, 1)) +
+  plot_annotation(tag_levels = 'a') &
+  theme(plot.tag = element_text(size = 32, face = "bold"))
+
+save_plots(figure_S5, "figure_S5", 
+           dir_path = R_figures, dpi = dpi_value, 
+           width = 24, height = 7)
+
+
+# ACR modality test for firing rate
+cat("--- ACR Modality Test: Both Monkeys ---\n")
+print(modetest(uFiring_control_data$BothMonkeys, method = "ACR"))
+cat("--- ACR Modality Test: Monkey Q ---\n")
+print(modetest(uFiring_control_data$Monkey_Q, method = "ACR"))
+cat("\n--- ACR Modality Test: Monkey J ---\n")
+print(modetest(uFiring_control_data$Monkey_J, method = "ACR"))
+
+
+```
+
+
+### Figure S6
+
+```{r Figure S6, fig.show='hide'}
+
+df_intrinsic_cv <- df_neurons_c
+
+# A theme for centering and styling the plot titles
+title_theme <- theme(plot.title = element_text(hjust = 0.5, size = 24))
+
+# Create the four individual plots, now with titles
+figure_S6A_base <- plot_comparison_by_tau_group(df_intrinsic_cv,
+                                                y_var="firing_base_control_cv_within",
+                                                y_label = "Temporal variability",
+                                                show_jitter = TRUE,
+                                                y_limits = c(0, 6))
+
+figure_S6B_base <- plot_comparison_by_tau_group(df_intrinsic_cv,
+                                                y_var="firing_base_control_cv_across",
+                                                y_label = "Trial-to-trial variability",
+                                                show_jitter = TRUE,
+                                                y_limits = c(0, 1.8),
+                                                signif_positions = c(1, 0.95)) 
+
+# Wrapping individual plot sections (no change here)
+figure_S6A <- wrap_elements(figure_S6A_base)
+figure_S6B <- wrap_elements(figure_S6B_base)
+
+
+# Combining wrapped elements (no change here)
+figure_S6 <- (figure_S6A | figure_S6B) +
+  plot_annotation(tag_levels = 'a') &
+  theme(plot.tag = element_text(size = 32, face = "bold"))
+
+save_plots(figure_S6, "figure_S6",
+           dir_path = R_figures, dpi = dpi_value,
+           width = 16, height = 8)
+
+
+```
+
+### Figure S7
+
+```{r Figure S7,  fig.show='hide'}
+
+### Short vs Long - SSC
+condi <- "spike_count_control"
+sti_type <- "trials_spike_SSC_in"
+## Short tau
+neuron_indices <- short_group_c_idx
+# Call the function
+short_visual_onsets_SSC_c <- find_visual_onsets(
+  neuron_indices = neuron_indices,
+  spike_data = spike_data_InOut,
+  condi = condi,
+  sti_type = sti_type
+)
+# Access the results
+short_onsets_SSC_c <- short_visual_onsets_SSC_c$visual_onset_times
+## Long tau
+neuron_indices <- long_group_c_idx
+# Call the function
+long_visual_onsets_SSC_c <- find_visual_onsets(
+  neuron_indices = neuron_indices,
+  spike_data = spike_data_InOut,
+  condi = condi,
+  sti_type = sti_type
+)
+# Access the results
+long_onsets_SSC_c <- long_visual_onsets_SSC_c$visual_onset_times
+# Generate the plot
+fig_onset_SSC_c <- plot_cumulative_visual_onsets(
+  group_1 = short_onsets_SSC_c,
+  group_2 = long_onsets_SSC_c,
+  group_1_name = "Short t",
+  group_2_name = "Long t",  
+  prefix = "SSC",
+  R_data_img = R_data_img,
+  seed_n = seed_n
+)
+
+
+### Short vs Long - PSC
+condi <- "spike_count_control"
+sti_type <- "trials_spike_PSC_in"
+## Short tau
+neuron_indices <- short_group_c_idx
+# Call the function
+short_visual_onsets_PSC_c <- find_visual_onsets(
+  neuron_indices = neuron_indices,
+  spike_data = spike_data_InOut,
+  condi = condi,
+  sti_type = sti_type
+)
+# Access the results
+short_onsets_PSC_c <- short_visual_onsets_PSC_c$visual_onset_times
+## Long tau
+neuron_indices <- long_group_c_idx
+# Call the function
+long_visual_onsets_PSC_c <- find_visual_onsets(
+  neuron_indices = neuron_indices,
+  spike_data = spike_data_InOut,
+  condi = condi,
+  sti_type = sti_type
+)
+# Access the results
+long_onsets_PSC_c <- long_visual_onsets_PSC_c$visual_onset_times
+# Generate the plot
+fig_onset_PSC_c <- plot_cumulative_visual_onsets(
+  group_1 = short_onsets_PSC_c,
+  group_2 = long_onsets_PSC_c,
+  group_1_name = "Short t",
+  group_2_name = "Long t",  
+  prefix = "PSC",
+  R_data_img = R_data_img,
+  seed_n = seed_n
+)
+
+
+# Arrange the plots, adding the theme to the right-hand plots
+fig_onset_ssc <- wrap_elements(fig_onset_SSC_c)
+fig_onset_psc <- wrap_elements(fig_onset_PSC_c)
+
+figure_S7 <- (fig_onset_ssc | fig_onset_psc) +
+  plot_annotation(tag_levels = 'a') & 
+  theme(plot.tag = element_text(size = 32, face = "bold"))
+
+
+# Save as PNG
+save_plots(figure_S7, "figure_S7", 
+           dir_path = R_figures, dpi = dpi_value, 
+           width = 18, height = 8)
+
+```
+
+
+### Figure S8
+
+```{r Figure S8, fig.show='hide'}
+# VIF Plot
+vif_model <- vif(robust_regression_model_1)
+vif_df <- data.frame(Variable = names(vif_model), VIF = vif_model)
+
+# Variable names 
+new_labels <- c(
+  "(Intercept)" = "Intercept",
+  "single_transient" = "Single transient",
+  "single_sustained" = "Single sustained",
+  "popout_transient" = "Popout transient",
+  "popout_sustained" = "Popout sustained",
+  "uFiring" = "Firing Rate"
+)
+
+# Ensure your VIF data frame's Variable column matches the names used in new_labels
+vif_df$Variable <- factor(vif_df$Variable, levels = names(new_labels))
+
+figure_S8_vif_plot <- ggplot(vif_df, aes(x = Variable, y = VIF, fill = VIF > 5)) +
+  geom_bar(stat = "identity") +
+  geom_text(aes(label = sprintf("%.2f", VIF)), vjust = -0.3, color = "white") +
+  scale_fill_manual(values = c("TRUE" = "red", "FALSE" = "gray20"), guide = FALSE) +
+  geom_hline(yintercept = 5, linetype = "dashed", color = "red", size = 1.2) +
+  labs(title = "Variance inflation factor (VIF)", y = "VIF value", x = "") +
+  scale_x_discrete(labels = new_labels) + 
+  theme_custom() +
+  theme(axis.text.x = element_text(angle = 20, vjust = 0.7, hjust = 0.6))
+
+
+# Q-Q Plot
+residuals <- residuals(robust_regression_model_1)
+figure_S8_qq_plot <- ggplot(data.frame(Residuals = residuals), aes(sample = Residuals)) +
+  stat_qq(colour = "gray20", size = 5, alpha = 0.6) +
+  stat_qq_line(colour = "red", size = 1.2) +
+  labs(title = "Q-Q plot of residuals", 
+       x = "Theoretical quantiles", y = "Sample quantiles") +
+  theme_custom() + 
+  theme(
+    axis.title.x = element_text(margin = margin(t = -40, unit = "pt")),
+    axis.title.y = element_text(margin = margin(t = -10, unit = "pt")) 
+  )
+
+
+# Combine and adjust the plots for publication
+figure_S8 <- (figure_S8_vif_plot | figure_S8_qq_plot) + 
+  plot_annotation(tag_levels = 'a') & 
+  theme(plot.tag = element_text(size = 32, face = "bold"))
+
+# Save as SVG and PNG
+save_plots(figure_S8, "figure_S8", 
+           dir_path = R_figures, dpi = dpi_value, 
+           width = 20, height = 10)
+
+```
+
+
+### Figure S9
+
+```{r Figure S9, fig.show='hide'}
+
+# Define plot-specific parameters
+plot_params_detect_c <- list(
+  ssc_transient = list(period = "transient", stim_type = "Single", 
+                       y_br = c(80, 100), y_lim = c(78.85, 100.01)),
+  ssc_sustained = list(period = "sustained", stim_type = "Single", 
+                       y_br = c(80, 100), y_lim = c(78.85, 100.01)),
+  psc_transient = list(period = "transient", stim_type = "Popout", 
+                       y_br = c(60, 100), y_lim = c(57.25, 100.01)),
+  psc_sustained = list(period = "sustained", stim_type = "Popout",
+                       y_br = c(60, 100), y_lim = c(57.25, 100.01))
+)
+
+# Process results and create plots for CONTROL data
+detectability_plots_c <- list()
+
+for (stim_name in names(stimulus_conditions)) {
+  # Create plots for transient and sustained periods
+  for (period_name in c("transient", "sustained")) {
+    plot_key <- paste(stim_name, period_name, sep = "_")
+    params <- plot_params_detect_c[[plot_key]]
+    
+    plot_title_text <- paste(params$stim_type, params$period)
+    
+    detectability_plots_c[[plot_key]] <- plot_detectability_curves(
+      data = detectability_control[[stim_name]],
+      stimuli_type = params$stim_type,
+      period = period_name,
+      plot_title = plot_title_text,
+      y_label = "Decoding accuracy (%)",
+      y_breaks = params$y_br, 
+      y_limits = params$y_lim
+    )
+  }
+}
+
+# Define a reusable theme for the LEFT plots (transient)
+theme_left_panel <- theme(
+  legend.position = "none",
+  axis.title.x = element_blank()
+)
+
+# Define a reusable theme for the RIGHT plots (sustained)
+theme_right_panel <- theme(
+  axis.title.y = element_blank(),
+  axis.text.y = element_blank(),
+  axis.ticks.y = element_blank(),
+  axis.title.x = element_blank()
+)
+
+# Apply themes to the CONTROL detectability plots
+detectability_plot_SSC_t_c <- detectability_plots_c$ssc_transient + theme_left_panel
+detectability_plot_PSC_t_c <- detectability_plots_c$psc_transient + theme_left_panel
+detectability_plot_SSC_s_c <- detectability_plots_c$ssc_sustained + theme_right_panel
+detectability_plot_PSC_s_c <- detectability_plots_c$psc_sustained + theme_right_panel
+
+
+# Analyze the AUC for the CONTROL condition
+detectability_auc_results_c <- analyze_auc(
+  SSC_data_c = detectability_control$ssc,
+  PSC_data_c = detectability_control$psc,
+  y_limits = c(0.48, 1.07),
+  y_ticks = seq(0.5, 1, by = 0.1),
+  y_position_significance = list(
+    c(1.01, 1.01, 1.06),
+    c(1.01, 1.01, 1.06),
+    c(1.01, 1.01, 1.06),
+    c(1.01, 1.01, 1.06)
+  ),
+  offset = 0.7,
+  seed_n = seed_n
+)
+
+# Display the plot and statistics 
+print(detectability_auc_results_c$plot_auc)
+print(detectability_auc_results_c$stats_short_vs_long)
+print(detectability_auc_results_c$stats_vs_zero)
+
+# # Plot CIs
+# ci_visualization_plot <- plot_ci_bands(ci_data = detectability_control)
+# print(ci_visualization_plot)
+
+
+# detectability_auc_results_c <- analyze_auc(
+#   SSC_data_c = detectability_control$ssc,
+#   PSC_data_c = detectability_control$psc,
+#   y_limits = c(0.9, 1.02),
+#   y_ticks = c(0.9, 1),
+#   y_position_significance = list(
+#     c(1.02, 1.02, 1.02),
+#     c(1.02, 1.02, 1.02),
+#     c(1.02, 1.02, 1.02),
+#     c(1.02, 1.02, 1.02)
+#   ),
+#   offset = 0.7,
+#   seed_n = seed_n
+# )
+
+# Differences between two groups
+compare_group_detect_c <- plot_decoding_group_differences(
+  control_data = detectability_control,
+  trial_type_info = stimulus_conditions,
+  y_label = "Difference (%)",
+  y_breaks = seq(-3, 3, by = 3),
+  y_limits = c(-3, 3)
+)
+
+
+# Wrapping individual plot sections
+wrapped_detectability_SSC_c <- wrap_elements((detectability_plot_SSC_t_c | detectability_plot_SSC_s_c) +
+                                               plot_annotation(
+                                                 caption = 'Number of neurons',
+                                                 theme = theme_custom()))
+wrapped_detectability_PSC_c <- wrap_elements((detectability_plot_PSC_t_c | detectability_plot_PSC_s_c) +
+                                               plot_annotation(
+                                                 caption = 'Number of neurons',
+                                                 theme = theme_custom()))
+wrapped_control_diff <- wrap_elements(compare_group_detect_c)
+wrapped_control_auc <- wrap_elements(detectability_auc_results_c$plot_auc)
+
+compare_group_detect_c
+
+
+figure_S9AB <- (wrapped_detectability_SSC_c | wrapped_detectability_PSC_c)
+figure_S9CD <- (wrapped_control_diff | wrapped_control_auc) + plot_layout(widths = c(1, 2.5))
+
+# Save
+figure_S9 <- 
+  (figure_S9AB / figure_S9CD) +
+  plot_annotation(tag_levels = 'a') &
+  theme(plot.tag = element_text(size = 32, face = "bold"))
+
+save_plots(figure_S9, "figure_S9", 
+           dir_path = R_figures, dpi = dpi_value, 
+           width = 20, height = 15)
+
+
+
+```
+
+
+### Figure S10
+
+```{r Figure S10,  fig.show='hide'}
+
+
+scatter_monkey_tau_J <- compare_tau_paired(df_neurons_c_i$tau_control, df_neurons_c_i$tau_inact,
+                                    df_neurons_c_i$monkey, monkey = "J", legend_pos = c(0.185, 0.95))
+
+scatter_monkey_tau_Q <- compare_tau_paired(df_neurons_c_i$tau_control, df_neurons_c_i$tau_inact,
+                                  df_neurons_c_i$monkey, monkey = "Q", legend_pos = c(0.185, 0.95))
+
+# log10 of timescales
+tau_delta_c_i_log <- log10(df_neurons_c_i$tau_inact) - log10(df_neurons_c_i$tau_control)
+which_monkey_c_i <- df_neurons_c_i$monkey
+tau_Monkey_Q_c_i_log = tau_delta_c_i_log[which_monkey_c_i == "Q"]
+tau_Monkey_J_c_i_log = tau_delta_c_i_log[which_monkey_c_i == "J"]
+x_label_log = expression(Log(tau[inactivation]) - Log(tau[control]))
+
+
+hist_monkey_tau_Q_log <- plot_density_hist(tau_Monkey_Q_c_i_log, "Monkey Q", "#fd79a8", 
+                                       legend_pos = c(0.18, 0.99), 
+                                       x_label = x_label_log,
+                                       x_break = c(-1.5, -1, -0.5, 0, 0.5, 1, 1.5), 
+                                       hist_alpha = 0.2,
+                                       y_break = c(0, 1, 2, 3),
+                                       y_lim = c(0, 3.8),
+                                       show_stats = TRUE)
+
+hist_monkey_tau_J_log <- plot_density_hist(tau_Monkey_J_c_i_log, "Monkey J", "#112A46", 
+                                       legend_pos = c(0.18, 0.99), 
+                                       x_label = x_label_log,
+                                       x_break = c(-1.5, -1, -0.5, 0, 0.5, 1, 1.5), 
+                                       hist_alpha = 0.2,
+                                       y_break = c(0, 1, 2, 3),
+                                       y_lim = c(0, 3.8),
+                                       show_stats = TRUE)
+
+# # timescales 
+# tau_delta_c_i <- df_neurons_c_i$tau_inact - df_neurons_c_i$tau_control
+# tau_Monkey_Q_c_i = tau_delta_c_i[which_monkey_c_i == "Q"]
+# tau_Monkey_J_c_i = tau_delta_c_i[which_monkey_c_i == "J"]
+# x_label = expression(tau[inactivation] - tau[control])
+# 
+# hist_monkey_tau_Q <- plot_density_hist(tau_Monkey_Q_c_i, "Monkey Q", "#fd79a8", 
+#                                        legend_pos = c(0.18, 0.99), 
+#                                        x_label = x_label,
+#                                        x_break = c(-100, -50, 0, 50, 100, 150),
+#                                        hist_alpha = 0.2,
+#                                        y_break = c(0, 0.01, 0.02, 0.03),
+#                                        y_lim = c(0, 0.03),
+#                                        show_stats = TRUE)
+# 
+# hist_monkey_tau_J <- plot_density_hist(tau_Monkey_J_c_i, "Monkey J", "#112A46", 
+#                                        legend_pos = c(0.18, 0.99), 
+#                                        x_label = x_label,
+#                                        x_break = c(-100, -50, 0, 50, 100, 150),
+#                                        hist_alpha = 0.2,
+#                                        y_break = c(0, 0.01, 0.02, 0.03),
+#                                        y_lim = c(0, 0.03),
+#                                        show_stats = TRUE)
+
+
+## For each monkey
+short_vs_long_delta_tau_J <- compare_tau_groups(
+  df = df_neurons_c_i,
+  condition = "delta",
+  plot_vars = plot_vars,
+  var_labels_text = var_labels_text,
+  var_labels_expr = var_labels_expr,
+  monkey = "J"
+)
+short_vs_long_delta_tau_Q <- compare_tau_groups(
+  df = df_neurons_c_i,
+  condition = "delta",
+  plot_vars = plot_vars,
+  var_labels_text = var_labels_text,
+  var_labels_expr = var_labels_expr,
+  monkey = "Q"
+)
+
+
+short_vs_long_delta_tau_J$plots[[1]] <- short_vs_long_delta_tau_J$plots[[1]] + scale_y_continuous(breaks = c(-120, 0, 160),
+                                                                  limits = c(-123, 200))
+short_vs_long_delta_tau_Q$plots[[1]] <- short_vs_long_delta_tau_Q$plots[[1]] + scale_y_continuous(breaks = c(-120, 0, 160),
+                                                                  limits = c(-123, 200))
+
+figure_S10A <- wrap_elements(scatter_monkey_tau_Q | scatter_monkey_tau_J)
+figure_S10B <- wrap_elements(hist_monkey_tau_Q_log | hist_monkey_tau_J_log)
+figure_S10C <- wrap_elements(short_vs_long_delta_tau_Q$plots[[1]] | short_vs_long_delta_tau_J$plots[[1]])
+
+figure_S10 <- (figure_S10A / figure_S10B/ figure_S10C) +
+  plot_layout(heights = c(1, 0.8, 0.9)) + 
+  plot_annotation(tag_levels = 'a') &
+  theme(plot.tag = element_text(size = 32, face = "bold"))
+
+# Save
+save_plots(figure_S10, "figure_S10", 
+           dir_path = R_figures, dpi = dpi_value, 
+           width = 16, height = 20)
+
+```
+
+
+
+### Figure S11
+
+```{r Figure S11,  fig.show='hide'}
+
+# Calculate Spearman correlation
+spearman_corr_delta <- cor.test(df_neurons_c_i$tau_delta, df_neurons_c_i$uFiring_delta, method = "spearman")
+annotation_delta <- paste0(
+  "rho = ", round(spearman_corr_delta$estimate, 2), "\n", 
+  format_p_value(spearman_corr_delta$p.value)
+)
+# Plot
+spearman_fig_delta <- ggplot(df_neurons_c_i, aes(x = tau_delta, y = uFiring_delta)) +
+  geom_point(shape = 23, size = 4, fill = "gray50", color = "black", alpha = 0.7) +
+  geom_smooth(method = lm, color = "black", fill = "gray70", se = TRUE, size = 1.2) +
+  theme_custom() +
+  labs(x = expression(paste("Δ Timescale, ", tau, " (ms)")),
+       y = "Δ Baseline firing rate (Hz)") +
+  annotate("text", x = Inf, y = Inf, label = annotation_delta, 
+           hjust = 1.1, vjust = 1.1, size = 8, color = "black")
+
+
+# histogram
+uFiring_hist <- compare_uFiring_condition(df_neurons_c_i$uFiring_control, df_neurons_c_i$uFiring_inact, "JQ")
+# Perform the Wilcoxon signed-rank test
+result_paired <- calculate_wilcoxon_effectSize_twoSample(df_neurons_c_i$uFiring_control,
+                                                         df_neurons_c_i$uFiring_inact,
+                                                         paired = TRUE)
+# Extract the p-value
+p_value <- result_paired$p_value
+# Extract Rank Biserial Correlation
+effect_size <- result_paired$effect_size
+
+# Calculate mean and median for each group
+control_mean <- mean(df_neurons_c_i$uFiring_control)
+control_median <- median(df_neurons_c_i$uFiring_control)
+inact_mean <- mean(df_neurons_c_i$uFiring_inact)
+inact_median <- median(df_neurons_c_i$uFiring_inact)
+# Create a summary table
+summary_table <- data.frame(
+  Group = c("Control", "Inactivation", "Delta"),
+  Mean = c(control_mean, inact_mean, inact_mean-control_mean),
+  Median = c(control_median, inact_median, inact_median-control_median)
+)
+print(summary_table)
+
+# Short vs Long tau
+box_fig_delta <- figure_4E$plots[[6]] + scale_y_continuous(breaks = c(-0.5, 0, 0.8),
+                                                           limits = c(-0.5, 0.9))
+
+# Combining panels
+figure_S11 <- 
+  (spearman_fig_delta + uFiring_hist + box_fig_delta) +
+  plot_layout(widths = c(1, 1, 1)) + 
+  plot_annotation(tag_levels = 'a') & theme(plot.tag = element_text(size = 32, face = "bold"))
+
+
+save_plots(figure_S11, "figure_S11", 
+           dir_path = R_figures, dpi = dpi_value, 
+           width = 21, height = 7)
+
+
+```
+
+
+### Figure S12
+
+```{r Figure S12,  fig.show='hide'}
+
+# --- 1. Define Plot Combinations ---
+plot_combinations <- list(
+  # Top Row: Short-tau neurons
+  list(group = "short", stim = "ssc", prd = "transient"),
+  list(group = "short", stim = "ssc", prd = "sustained"),
+  list(group = "short", stim = "psc", prd = "transient"),
+  list(group = "short", stim = "psc", prd = "sustained"),
+  # Bottom Row: Long-tau neurons
+  list(group = "long", stim = "ssc", prd = "transient"),
+  list(group = "long", stim = "ssc", prd = "sustained"),
+  list(group = "long", stim = "psc", prd = "transient"),
+  list(group = "long", stim = "psc", prd = "sustained")
+)
+
+
+# =========================================================================
+# DETECTABILITY ANALYSIS - CONTROL VS. INACTIVATION
+# =========================================================================
+
+# --- 2. Generate and Customize Plots in a Single Loop ---
+plot_list_detect <- list() # Use a distinct name
+for (i in seq_along(plot_combinations)) {
+  combo <- plot_combinations[[i]]
+  
+  # Extract the full data frames for detectability
+  control_df_detect <- detectability_control[[combo$stim]][[combo$group]]$processed[[combo$prd]]
+  inactivation_df_detect <- detectability_inactivation[[combo$stim]][[combo$group]]$processed[[combo$prd]]
+  
+  # Generate the base plot
+  plot_result_detect <- plot_detectability_change(
+    data_control_df = control_df_detect,
+    data_inactivation_df = inactivation_df_detect,
+    stimuli_type = stimulus_conditions[[combo$stim]]$type,
+    period = combo$prd,
+    y_label = "Decoding accuracy (%)",
+    y_breaks = c(60, 80, 100), y_limits = c(52.86, 100.01),
+    y2_label = "Change (%)",
+    y2_breaks = seq(-20, 0, by = 10), y2_limits = c(-20, 1),
+    group_label = combo$group
+  )
+
+  # Start customizing the plot
+  p <- plot_result_detect$plot +
+    ggtitle(paste(stimulus_conditions[[combo$stim]]$type, combo$prd)) +
+    theme(axis.title.x = element_blank()) 
+  
+  is_first_col <- i %in% c(1, 5)
+  is_last_col <- i %in% c(4, 8)
+  
+  if (!is_first_col) {
+    p <- p + theme(axis.title.y.left = element_blank(), axis.text.y.left = element_blank(), axis.ticks.y.left = element_blank())
+  }
+  if (!is_last_col) {
+    p <- p + theme(axis.title.y.right = element_blank(), axis.text.y.right = element_blank(), axis.ticks.y.right = element_blank())
+  }
+  if (is_first_col) {
+    p <- p + theme(legend.position = c(0.675, 0.2))
+  } else {
+    p <- p + theme(legend.position = "none")
+  }
+  
+  plot_list_detect[[i]] <- p
+}
+
+# =========================================================================
+# DISCRIMINABILITY ANALYSIS - CONTROL VS. INACTIVATION
+# =========================================================================
+
+# --- 2. Generate and Customize Plots in a Single Loop ---
+plot_list_discrim <- list() # Use a distinct name
+for (i in seq_along(plot_combinations)) {
+  combo <- plot_combinations[[i]]
+  
+  # Extract the full data frames for discriminability
+  control_df_discrim <- discriminability_control[[combo$stim]][[combo$group]]$processed[[combo$prd]]
+  inactivation_df_discrim <- discriminability_inactivation[[combo$stim]][[combo$group]]$processed[[combo$prd]]
+  
+  y_limits_primary <- if (combo$stim == "ssc") c(0, 50) else c(0, 50)
+  y_breaks_primary <- if (combo$stim == "ssc") seq(0, 50, 25) else seq(0, 50, 25)
+  
+  # Generate the base plot using the correct function
+  plot_result_discrim <- plot_discriminability_change(
+    data_control_df = control_df_discrim,
+    data_inactivation_df = inactivation_df_discrim,
+    stimuli_type = stimulus_conditions[[combo$stim]]$type,
+    period = combo$prd,
+    y_label = "Decoding accuracy (%)",
+    y_breaks = y_breaks_primary, 
+    y_limits = y_limits_primary,
+    y2_label = "Change (%)",
+    y2_breaks = seq(-40, 0, by = 20),
+    y2_limits = c(-40, 1),
+    group_label = combo$group
+  )
+
+  # Start customizing the plot
+  p <- plot_result_discrim$plot +
+    ggtitle(paste(stimulus_conditions[[combo$stim]]$type, combo$prd)) +
+    theme(axis.title.x = element_blank()) 
+  
+  is_first_col <- i %in% c(1, 5)
+  is_last_col <- i %in% c(4, 8)
+  
+  if (!is_first_col) {
+    p <- p + theme(axis.title.y.left = element_blank(), axis.text.y.left = element_blank(), axis.ticks.y.left = element_blank())
+  }
+  if (!is_last_col) {
+    p <- p + theme(axis.title.y.right = element_blank(), axis.text.y.right = element_blank(), axis.ticks.y.right = element_blank())
+  }
+  if (is_first_col) {
+    p <- p + theme(legend.position = c(0.7, 0.2))
+  } else {
+    p <- p + theme(legend.position = "none")
+  }
+  
+  plot_list_discrim[[i]] <- p
+}
+
+# =========================================================================
+# FIGURE
+# =========================================================================
+
+# --- 3. Combine All Plots into the Final Detectability Figure ---
+grid_plot_short_tau_detect <- wrap_plots(plot_list_detect[1:4], nrow = 1, axes = 'keep') +
+  plot_annotation(caption = 'Number of neurons', theme = theme_custom())
+
+grid_plot_long_tau_detect <- wrap_plots(plot_list_detect[5:8], nrow = 1, axes = 'keep') +
+  plot_annotation(caption = 'Number of neurons', theme = theme_custom())
+
+grid_plot_short_tau_discrim <- wrap_plots(plot_list_discrim[1:4], nrow = 1, axes = 'keep') +
+  plot_annotation(caption = 'Number of neurons', theme = theme_custom())
+
+grid_plot_long_tau_discrim <- wrap_plots(plot_list_discrim[5:8], nrow = 1, axes = 'keep') +
+  plot_annotation(caption = 'Number of neurons', theme = theme_custom())
+
+
+figure_S12A <- wrap_elements(grid_plot_short_tau_detect)
+figure_S12B <- wrap_elements(grid_plot_long_tau_detect)
+figure_S12C <- wrap_elements(grid_plot_short_tau_discrim)
+figure_S12D <- wrap_elements(grid_plot_long_tau_discrim)
+
+figure_S12 <- (figure_S12A / figure_S12B / figure_S12C / figure_S12D) +
+  plot_annotation(tag_levels = 'a') &
+  theme(plot.tag = element_text(size = 32, face = "bold"))
+
+# Save
+save_plots(figure_S12, "figure_S12", 
+           dir_path = R_figures, dpi = dpi_value, 
+           width = 18, height = 22)
+
+
+
+```
+
+### Table S1
+
+```{r Table S1, fig.show='hide'}
+
+run_bimodality_test <- TRUE
+
+if (run_bimodality_test) {
+  methods <- c("HY", "FM", "ACR")
+  
+  # Store results
+  modality_test_tau <- list()
+  
+  # Define the specific groups to loop over
+  target_groups <- c("BothMonkeys", "Monkey_Q", "Monkey_J")
+  
+  # Loop through each specified group and apply all modality tests
+  for (sub_name in target_groups) {
+    # Check if the sub_name actually exists in tau_control to avoid errors
+    if (sub_name %in% names(tau_control_data)) {
+      group_data <- tau_control_data[[sub_name]]
+      modality_test_tau[[sub_name]] <- list()
+      
+      for (method in methods) {
+        # Perform modality test using the current method
+        test_result <- modetest(group_data, method = method)
+        # Store results in a structured way
+        modality_test_tau[[sub_name]][[method]] <- test_result
+      }
+    }
+  }
+  
+  # Generate the table
+  table_S1 <- create_modality_table(modality_test_tau)
+  
+  # Define the HTML filename
+  html_filename <- paste0(R_figures, "/table_S1.html")
+  # # Save the gt table as an HTML file
+  gtsave(table_S1, filename = html_filename)
+  
+  # Export as PNG   
+  gtsave(table_S1, paste0(R_figures, "/table_S1.png"))
+
+}
+
+
+```
+
+
